@@ -4,11 +4,13 @@
 // and a pointer-locked CoD-style FPS controller.
 
 import * as THREE from 'three';
+import type { MenuAudio } from '../menu/audio';
 import { Player, PLAYER, type Collider, type MoveInput } from './movement';
 
 export interface MissionOneOptions {
   renderer: THREE.WebGLRenderer;
   canvas: HTMLCanvasElement;
+  audio: MenuAudio;
   onExit: () => void;
   motionEnabled?: boolean;
 }
@@ -213,7 +215,7 @@ const VEIL_COPY = {
 } as const;
 
 export function createMissionOne(opts: MissionOneOptions): MissionHandle {
-  const { renderer, canvas, onExit } = opts;
+  const { renderer, canvas, audio, onExit } = opts;
   const ac = new AbortController();
   const { signal } = ac;
   let destroyed = false;
@@ -410,6 +412,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     locked = document.pointerLockElement === canvas;
     keys.clear();
     jumpQueued = false;
+    crouchQueued = false;
     if (locked) {
       everLocked = true;
       skipMouse = true; // Chromium can report one huge movement delta right after locking
@@ -427,6 +430,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   /* --- input --------------------------------------------------------------- */
   const keys = new Set<string>();
   let jumpQueued = false;
+  let crouchQueued = false;
 
   function readMove(): MoveInput {
     const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -436,6 +440,9 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       strafe: s,
       sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
       jumpQueued,
+      crouchPressed: crouchQueued,
+      leanLeft: keys.has('KeyQ'),
+      leanRight: keys.has('KeyE'),
     };
   }
 
@@ -445,6 +452,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       e.preventDefault();
     }
     if (e.code === 'Space' && !e.repeat) jumpQueued = true;
+    if (e.code === 'KeyC' && !e.repeat) crouchQueued = true;
     keys.add(e.code);
   }
 
@@ -501,6 +509,13 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     if (locked) {
       player.update(dt, readMove());
       jumpQueued = false;
+      crouchQueued = false;
+      for (const ev of player.events) {
+        if (ev.type === 'step') audio.step(ev.kind);
+        else if (ev.type === 'jump') audio.jump();
+        else audio.land(ev.impact);
+      }
+      player.events.length = 0;
     }
     player.applyCamera(camera, dt);
     renderer.render(scene, camera);
@@ -515,6 +530,13 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       locked,
       everLocked,
       veilHidden: veil.classList.contains('is-hidden'),
+      camera: {
+        x: camera.position.x,
+        y: camera.position.y,
+        z: camera.position.z,
+        fov: camera.fov,
+        roll: camera.rotation.z,
+      },
     }),
   };
 

@@ -1,8 +1,9 @@
 // language: TypeScript, file: src/menu/audio.ts
-// Menu audio — sourced score + interface SFX (no synthesized primitives):
+// Game audio — sourced score + SFX (no synthesized primitives):
 //   score: "The Weight of Air – Katabasis I" by Scott Buckley (scottbuckley.com.au), CC BY 4.0 — looped, crossfaded
-//   sfx:   Kenney Interface / RPG / Impact Sounds (kenney.nl), CC0 — trimmed, pitched, layered
-// A tiny WebAudio synth fallback only fires if an asset fails to load.
+//   menu sfx: Kenney Interface / RPG / Impact Sounds (kenney.nl), CC0 — trimmed, pitched, layered
+//   mission sfx: Kenney Impact Sounds concrete footsteps + soft impacts, RPG Audio cloth (kenney.nl), CC0
+// A tiny WebAudio synth fallback only fires if a menu cue asset fails to load.
 
 interface SfxDef {
   url: string;
@@ -10,18 +11,36 @@ interface SfxDef {
   rateJitter: number;
 }
 
-const SFX: Record<'hover' | 'select' | 'back' | 'deny', SfxDef> = {
+const SFX = {
   hover: { url: 'audio/sfx-hover.mp3', gain: 0.55, rateJitter: 0.04 },
   select: { url: 'audio/sfx-select.mp3', gain: 0.85, rateJitter: 0 },
   back: { url: 'audio/sfx-back.mp3', gain: 0.7, rateJitter: 0 },
   deny: { url: 'audio/sfx-deny.mp3', gain: 0.8, rateJitter: 0 },
-};
+  step1: { url: 'audio/sfx-step-1.mp3', gain: 0.42, rateJitter: 0.05 },
+  step2: { url: 'audio/sfx-step-2.mp3', gain: 0.42, rateJitter: 0.05 },
+  step3: { url: 'audio/sfx-step-3.mp3', gain: 0.42, rateJitter: 0.05 },
+  step4: { url: 'audio/sfx-step-4.mp3', gain: 0.42, rateJitter: 0.05 },
+  step5: { url: 'audio/sfx-step-5.mp3', gain: 0.42, rateJitter: 0.05 },
+  jump: { url: 'audio/sfx-jump.mp3', gain: 0.72, rateJitter: 0.03 },
+  land: { url: 'audio/sfx-land.mp3', gain: 0.62, rateJitter: 0.06 },
+} satisfies Record<string, SfxDef>;
+
+const STEP_VARIANTS: SfxName[] = ['step1', 'step2', 'step3', 'step4', 'step5'];
+
+export type StepKind = 'walk' | 'sprint' | 'crouch';
 
 const MUSIC_URL = 'audio/bgm-katabasis-i.mp3';
 const MUSIC_VOLUME = 0.62;
 const MASTER_VOLUME = 0.9;
 
 type SfxName = keyof typeof SFX;
+
+interface PlayOptions {
+  /** Multiplies the cue's base gain. */
+  gainMul?: number;
+  /** Multiplies playback rate (pitch + speed). */
+  rate?: number;
+}
 
 export class MenuAudio {
   private ctx: AudioContext | null = null;
@@ -35,6 +54,7 @@ export class MenuAudio {
   private rawBuffers = new Map<SfxName, Promise<ArrayBuffer | null>>();
   private buffers = new Map<SfxName, AudioBuffer>();
   private lastHoverAt = 0;
+  private inMission = false;
 
   constructor() {
     // Kick off asset downloads immediately; decoding waits for the first gesture.
@@ -82,6 +102,14 @@ export class MenuAudio {
       this.master.gain.setTargetAtTime(0, now, 0.08);
       this.stopMusic(0.18);
     }
+  }
+
+  /** Training grounds: fade the menu score out while in mission, back in on return. */
+  setInMission(on: boolean): void {
+    if (on === this.inMission) return;
+    this.inMission = on;
+    if (on) this.stopMusic(0.3);
+    else if (this.enabled && this.gestureSeen) this.startMusic();
   }
 
   private ensure(): boolean {
@@ -137,7 +165,7 @@ export class MenuAudio {
 
   private startMusic(): void {
     const el = this.music;
-    if (!el || !this.enabled) return;
+    if (!el || !this.enabled || this.inMission) return;
     if (el.paused) {
       const p = el.play();
       if (p && typeof p.catch === 'function') p.catch(() => undefined);
@@ -162,13 +190,15 @@ export class MenuAudio {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
     const t0 = ctx.currentTime;
-    const specs: Record<SfxName, [OscillatorType, number, number, number, number]> = {
+    const specs: Partial<Record<SfxName, [OscillatorType, number, number, number, number]>> = {
       hover: ['sine', 880, 1120, 0.05, 0.035],
       select: ['triangle', 220, 160, 0.12, 0.1],
       back: ['triangle', 180, 130, 0.1, 0.08],
       deny: ['sawtooth', 150, 100, 0.18, 0.07],
     };
-    const [type, from, to, dur, gain] = specs[name];
+    const spec = specs[name];
+    if (!spec) return; // mission cues are asset-only; a failed load just stays silent
+    const [type, from, to, dur, gain] = spec;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(from, t0);
@@ -183,11 +213,11 @@ export class MenuAudio {
     osc.stop(t0 + dur + 0.02);
   }
 
-  private play(name: SfxName): void {
+  private play(name: SfxName, opts2: PlayOptions = {}): void {
     if (!this.enabled) return;
     if (!this.ctx || !this.master) {
       // First gesture may not have unlocked us yet — try (it is usually inside a gesture).
-      if (this.gestureSeen && this.ensure()) this.play(name);
+      if (this.gestureSeen && this.ensure()) this.play(name, opts2);
       return;
     }
     const buf = this.buffers.get(name);
@@ -199,8 +229,9 @@ export class MenuAudio {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     if (def.rateJitter > 0) src.playbackRate.value = 1 + (Math.random() * 2 - 1) * def.rateJitter;
+    src.playbackRate.value *= opts2.rate ?? 1;
     const g = this.ctx.createGain();
-    g.gain.value = def.gain;
+    g.gain.value = def.gain * (opts2.gainMul ?? 1);
     src.connect(g);
     g.connect(this.master);
     src.start();
@@ -223,5 +254,24 @@ export class MenuAudio {
 
   deny(): void {
     this.play('deny');
+  }
+
+  /* --- mission cues ------------------------------------------------------ */
+
+  step(kind: StepKind): void {
+    const name = STEP_VARIANTS[Math.floor(Math.random() * STEP_VARIANTS.length)];
+    if (kind === 'sprint') this.play(name, { gainMul: 1.35, rate: 1.05 });
+    else if (kind === 'crouch') this.play(name, { gainMul: 0.42, rate: 0.86 });
+    else this.play(name, { gainMul: 0.95, rate: 1.0 });
+  }
+
+  jump(): void {
+    this.play('jump');
+  }
+
+  /** Landing thud; impact is the downward speed in m/s. */
+  land(impact: number): void {
+    const k = Math.max(0.3, Math.min(1, impact / 9));
+    this.play('land', { gainMul: k, rate: 1.08 - k * 0.14 });
   }
 }

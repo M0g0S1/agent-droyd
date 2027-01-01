@@ -245,8 +245,8 @@ export function initUi(opts: UiOptions): void {
       ${credits.map(([role, who]) => `<div class="credit"><span class="role">${role}</span><span class="who">${who}</span></div>`).join('')}
       <div class="credits-foot">
         Score — “The Weight of Air – Katabasis I” by Scott Buckley (scottbuckley.com.au), CC BY 4.0<br />
-        Interface audio — Kenney RPG, Impact &amp; Interface Sounds, CC0<br />
-        Build v0.6.0 — main menu + Operation 01 test range
+        Sound effects — Kenney RPG, Impact &amp; Interface Sounds, CC0<br />
+        Build v0.6.1 — main menu + Operation 01 test range
       </div>
     `;
   }

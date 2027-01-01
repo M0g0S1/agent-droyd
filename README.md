@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.6.0).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.6.1).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -30,9 +30,11 @@ World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. 
 The first playable space — a walled 48×48 m concrete yard on a flat plane, built to exercise the movement engine before the campaign gets layered on. No hostiles, no objectives yet.
 
 - **Arena** — flat concrete deck (4 m expansion-joint grid, stencilled `BAY 01 · TEST RANGE`), 6 m perimeter walls, two 0.9 m low cover walls with red caps, mid-height walls with a 10 m gap and a 3.6 m corridor, back-yard and east walls, steel pillars, and crate stacks (0.9 m bases, 1.6 m tops) to test jumping and landing. Sun + hemisphere lighting with PCF shadows, hazy gradient sky and fog.
-- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
-- **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4 m/s, sprint 6.6 m/s, 64 m/s² ground accel and 52 m/s² friction, gravity 21 m/s², jump 6.6 m/s (≈1.04 m apex, exact constant-acceleration step so height is frame-rate independent), 0.1 s coyote time, 0.12 s jump buffer, Quake-style air control that keeps sprint-jump momentum, 0.28 m step-up, circle-vs-AABB collision with slide, landing dip, head bob, strafe lean and sprint FOV kick (all camera bob honours the Camera drift setting).
-- **HUD** — crosshair, `OPERATION 01 / TRAINING GROUNDS` tag, bottom control legend, pause veil in the same unslopped chrome as the menu.
+- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `C` toggle crouch, hold `Q` / `E` to lean left / right, `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
+- **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4 m/s, sprint 6.6 m/s, crouch 2.42 m/s (eye 1.68 → 1.04 m, body 1.82 → 1.2 m, can't stand under low cover, jumping uncrouches when there's headroom), 64 m/s² ground accel and 52 m/s² friction, gravity 21 m/s², jump 6.6 m/s (≈1.04 m apex, exact constant-acceleration step so height is frame-rate independent), 0.1 s coyote time, 0.12 s jump buffer, Quake-style air control that keeps sprint-jump momentum, 0.28 m step-up, circle-vs-AABB collision with slide, landing dip, head bob, strafe lean and sprint FOV kick (all camera bob honours the Camera drift setting).
+- **Lean** — hold `Q`/`E` to shift the head 0.42 m sideways with a 0.16 rad roll (grounded only; eases back in the air). Peeking into a wall is clamped by sampling the eye position against colliders (stops 0.16 m off the face).
+- **Mission audio** — concrete footsteps (five variants, quieter/slower while crouched, louder/faster while sprinting), a cloth-and-push-off jump cue, and a landing thud scaled by impact speed. The menu score fades out in 0.3 s on entry and pauses; returning to the menu fades it back in. The SOUND toggle gates everything.
+- **HUD** — crosshair, `OPERATION 01 / TRAINING GROUNDS` tag, bottom control legend (`WASD`, Mouse, Space, Shift, C, Q/E, Esc), pause veil in the same unslopped chrome as the menu.
 - Read-only `window.__droydMission.getState()` hook exists for automated movement tests.
 
 ## Layout
@@ -43,7 +45,7 @@ src/
   styles.css         WaW logo, bottom strip, film FX, panels, responsive
   menu/
     scene.ts         battlefield scene: sky, terrain, lights, Droyd sprite billboard, stakes, mists, post
-    audio.ts         score + interface SFX playback (WebAudio buffers + HTML audio loop)
+    audio.ts         score + interface + mission SFX playback (WebAudio buffers + HTML audio loop)
     ui.ts            menu navigation, redacted operations, settings, credits
   game/
     movement.ts      FPS controller: WASD, sprint, jump, gravity, collision, view effects
@@ -51,6 +53,7 @@ src/
 public/audio/
   bgm-katabasis-i.mp3   menu loop (crossfaded seam)
   sfx-hover.mp3  sfx-select.mp3  sfx-back.mp3  sfx-deny.mp3
+  sfx-step-1..5.mp3  sfx-jump.mp3  sfx-land.mp3   mission cues
 assets/images/
   droyd.png         Agent Droyd character source art (1086×1448 RGBA)
   droyd.webp        Delivery copy of the sprite (q92, ~240 KB, preloaded before boot lifts)
@@ -60,6 +63,7 @@ assets/images/
 
 - **Score** — "The Weight of Air – Katabasis I" by Scott Buckley (scottbuckley.com.au), licensed under CC BY 4.0. Slow, dark string-orchestra piece with low strings as the spine; looped for the menu with a 3 s crossfade and mastered to about −20 LUFS.
 - **Interface audio** — Kenney packs (kenney.nl), CC0: hover tick from Interface Sounds; select metal latch + faint wood body from RPG Audio / Impact Sounds; back book-close from RPG Audio; deny damped plate hit from Impact Sounds. Trimmed, pitched, layered with ffmpeg.
+- **Mission audio** — Kenney Impact Sounds (CC0): `footstep_concrete_000..004` as the five footsteps; `impactSoft_medium_001` + `footstep_concrete_004` layered and pitched down as the landing thud. Kenney RPG Audio (CC0): `cloth2` + pitched `footstep_concrete_001` as the jump cue. All trimmed, layered and encoded to 48 kHz stereo MP3 with ffmpeg.
 - Playback starts on the first user gesture (browser autoplay rules). The SOUND toggle in SETTINGS fades and pauses the score; a tiny synth fallback covers a failed asset load.
 
 ## Campaign outline (for later missions)

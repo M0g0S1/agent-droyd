@@ -22,12 +22,28 @@ export interface MoveInput {
   sprint: boolean;
   /** True only on the frame the jump key went down. */
   jumpQueued: boolean;
+  /** True only on the frame the crouch key went down (toggles crouch). */
+  crouchPressed: boolean;
+  /** Held: peek left (Q). */
+  leanLeft: boolean;
+  /** Held: peek right (E). */
+  leanRight: boolean;
 }
+
+export type PlayerEvent =
+  | { type: 'step'; kind: 'walk' | 'sprint' | 'crouch' }
+  | { type: 'jump' }
+  | { type: 'land'; impact: number };
 
 export const PLAYER = {
   radius: 0.36,
   height: 1.82,
   eye: 1.68,
+  crouchHeight: 1.2,
+  crouchEye: 1.04,
+  crouchSpeedMul: 0.55,
+  leanOffset: 0.42,
+  leanRoll: 0.16,
   baseFov: 80,
   walkSpeed: 4.4,
   sprintSpeed: 6.6,
@@ -59,17 +75,24 @@ export class Player {
   pitch = 0;
   onGround = true;
   sprinting = false;
+  crouching = false;
   reducedMotion = false;
+  /** Footstep / jump / landing cues raised during update(); drain after each frame. */
+  readonly events: PlayerEvent[] = [];
 
   private readonly spawn = new THREE.Vector3();
   private readonly colliders: Collider[];
 
   private sprintBlend = 0;
+  private crouchBlend = 0;
+  private bodyHeight: number = PLAYER.height;
   private coyote = 0;
   private jumpBuffer = 0;
   private bobPhase = 0;
   private bobAmp = 0;
-  private lean = 0;
+  private lastStep = 0;
+  private strafeLean = 0;
+  private leanBlend = 0;
   private fov = PLAYER.baseFov;
   private landDip = 0;
   private landVel = 0;
@@ -87,11 +110,16 @@ export class Player {
     this.velocity.set(0, 0, 0);
     this.onGround = true;
     this.sprinting = false;
+    this.crouching = false;
     this.sprintBlend = 0;
+    this.crouchBlend = 0;
+    this.bodyHeight = PLAYER.height;
     this.coyote = 0;
     this.jumpBuffer = 0;
     this.landDip = 0;
     this.landVel = 0;
+    this.leanBlend = 0;
+    this.lastStep = 0;
   }
 
   look(dx: number, dy: number): void {
@@ -103,6 +131,18 @@ export class Player {
   update(dt: number, input: MoveInput): void {
     if (dt <= 0) return;
 
+    /* --- crouch (C toggles; jumping uncrouches if headroom allows) ---------- */
+    if (input.crouchPressed) {
+      if (this.crouching) {
+        if (this.canStand()) this.crouching = false;
+      } else {
+        this.crouching = true;
+      }
+    }
+    if (input.jumpQueued && this.crouching && this.canStand()) this.crouching = false;
+    this.crouchBlend += ((this.crouching ? 1 : 0) - this.crouchBlend) * (1 - Math.exp(-dt * 12));
+    this.bodyHeight = THREE.MathUtils.lerp(PLAYER.height, PLAYER.crouchHeight, this.crouchBlend);
+
     /* --- wish direction (yaw = 0 looks down −Z) --------------------------- */
     const hasWish = input.forward !== 0 || input.strafe !== 0;
     const wishLen = Math.hypot(input.forward, input.strafe);
@@ -113,12 +153,13 @@ export class Player {
     const wx = -sin * nf + cos * ns;
     const wz = -cos * nf - sin * ns;
 
-    /* --- sprint: forward + shift; persists through a sprint-jump ---------- */
-    const wantsSprint = input.sprint && input.forward > 0.5 && Math.abs(input.strafe) < 0.5;
+    /* --- sprint: forward + shift, not crouched; persists through a sprint-jump */
+    const wantsSprint = input.sprint && input.forward > 0.5 && Math.abs(input.strafe) < 0.5 && !this.crouching;
     if (wantsSprint && (this.onGround || this.sprinting)) this.sprinting = true;
     else if (!wantsSprint) this.sprinting = false;
     this.sprintBlend += ((this.sprinting ? 1 : 0) - this.sprintBlend) * (1 - Math.exp(-dt * 9));
-    const maxSpeed = THREE.MathUtils.lerp(PLAYER.walkSpeed, PLAYER.sprintSpeed, this.sprintBlend);
+    const crouchMul = THREE.MathUtils.lerp(1, PLAYER.crouchSpeedMul, this.crouchBlend);
+    const maxSpeed = THREE.MathUtils.lerp(PLAYER.walkSpeed, PLAYER.sprintSpeed, this.sprintBlend) * crouchMul;
 
     /* --- horizontal acceleration ------------------------------------------ */
     if (this.onGround) {
@@ -147,10 +188,12 @@ export class Player {
     this.coyote = this.onGround ? PLAYER.coyoteTime : Math.max(0, this.coyote - dt);
 
     if (this.jumpBuffer > 0 && (this.onGround || this.coyote > 0)) {
+      const fromGround = this.onGround;
       this.velocity.y = PLAYER.jumpSpeed;
       this.onGround = false;
       this.coyote = 0;
       this.jumpBuffer = 0;
+      if (fromGround) this.events.push({ type: 'jump' });
     }
 
     /* --- horizontal integrate + collide ------------------------------------ */
@@ -179,6 +222,7 @@ export class Player {
       if (!this.onGround && impact > 3) {
         this.lastImpact = impact;
         this.landVel -= Math.min(impact, 16) * 0.05;
+        if (impact > 2.5) this.events.push({ type: 'land', impact });
       }
       this.position.y = groundY;
       this.velocity.y = 0;
@@ -189,11 +233,11 @@ export class Player {
 
     // head bonk on the underside of anything overhead
     if (this.velocity.y > 0) {
-      const head = this.position.y + PLAYER.height;
+      const head = this.position.y + this.bodyHeight;
       for (const c of this.colliders) {
-        if (c.minY < prevFeet + PLAYER.height - 0.01) continue;
+        if (c.minY < prevFeet + this.bodyHeight - 0.01) continue;
         if (head > c.minY && this.position.y < c.minY && this.footprintTouches(c)) {
-          this.position.y = c.minY - PLAYER.height;
+          this.position.y = c.minY - this.bodyHeight;
           this.velocity.y = 0;
           break;
         }
@@ -208,20 +252,53 @@ export class Player {
     const motion = this.reducedMotion ? 0 : 1;
 
     const moving = this.onGround && speed > 0.6;
-    const bobTarget = moving ? Math.min(1, speed / PLAYER.walkSpeed) * (1 + this.sprintBlend * 0.55) : 0;
+    const crouchBob = THREE.MathUtils.lerp(1, 0.55, this.crouchBlend);
+    const bobTarget = moving ? Math.min(1, speed / PLAYER.walkSpeed) * (1 + this.sprintBlend * 0.55) * crouchBob : 0;
     this.bobAmp += (bobTarget - this.bobAmp) * (1 - Math.exp(-dt * 10));
-    if (moving) this.bobPhase += speed * dt * 1.55;
+    if (moving) {
+      this.bobPhase += speed * dt * 1.55;
+      const stepIdx = Math.floor(this.bobPhase / Math.PI);
+      if (stepIdx !== this.lastStep) {
+        this.lastStep = stepIdx;
+        this.events.push({
+          type: 'step',
+          kind: this.crouching ? 'crouch' : this.sprintBlend > 0.5 ? 'sprint' : 'walk',
+        });
+      }
+    } else {
+      this.lastStep = Math.floor(this.bobPhase / Math.PI);
+    }
 
     // landing dip spring
     this.landVel += (-this.landDip * 110 - this.landVel * 15) * dt;
     this.landDip += this.landVel * dt;
     this.landDip = THREE.MathUtils.clamp(this.landDip, -0.22, 0.05);
 
-    const leanTarget = -input.strafe * 0.014 * (this.onGround ? 1 : 0.4) * motion;
-    this.lean += (leanTarget - this.lean) * (1 - Math.exp(-dt * 9));
+    const strafeTarget = -input.strafe * 0.014 * (this.onGround ? 1 : 0.4) * motion;
+    this.strafeLean += (strafeTarget - this.strafeLean) * (1 - Math.exp(-dt * 9));
+
+    // Q / E peek — grounded only; eases back to centre in the air
+    const peekTarget = this.onGround ? (input.leanRight ? 1 : 0) - (input.leanLeft ? 1 : 0) : 0;
+    this.leanBlend += (peekTarget - this.leanBlend) * (1 - Math.exp(-dt * 10));
 
     const fovTarget = PLAYER.baseFov + this.sprintBlend * 5 * motion;
     this.fov += (fovTarget - this.fov) * (1 - Math.exp(-dt * 9));
+  }
+
+  /** Can the player stand up here, or is there something overhead? */
+  private canStand(): boolean {
+    const r = PLAYER.radius;
+    const standingTop = this.position.y + PLAYER.height;
+    for (const c of this.colliders) {
+      if (c.minY >= standingTop - 0.01) continue;
+      if (c.maxY <= this.position.y + 0.01) continue;
+      const cx = THREE.MathUtils.clamp(this.position.x, c.minX, c.maxX);
+      const cz = THREE.MathUtils.clamp(this.position.z, c.minZ, c.maxZ);
+      const dx = this.position.x - cx;
+      const dz = this.position.z - cz;
+      if (dx * dx + dz * dz < r * r) return false;
+    }
+    return true;
   }
 
   /** Read-only view of the internal state for automated tests. */
@@ -236,6 +313,9 @@ export class Player {
     vz: number;
     onGround: boolean;
     sprinting: boolean;
+    crouching: boolean;
+    crouchBlend: number;
+    lean: number;
     lastImpact: number;
   } {
     return {
@@ -249,6 +329,9 @@ export class Player {
       vz: this.velocity.z,
       onGround: this.onGround,
       sprinting: this.sprinting,
+      crouching: this.crouching,
+      crouchBlend: this.crouchBlend,
+      lean: this.leanBlend,
       lastImpact: this.lastImpact,
     };
   }
@@ -258,17 +341,21 @@ export class Player {
     const bobY = Math.sin(this.bobPhase * 2) * 0.026 * this.bobAmp * motion;
     const bobX = Math.cos(this.bobPhase) * 0.018 * this.bobAmp * motion;
     const bobPitch = Math.cos(this.bobPhase * 2) * 0.0028 * this.bobAmp * motion;
+    const eyeNow = THREE.MathUtils.lerp(PLAYER.eye, PLAYER.crouchEye, this.crouchBlend);
 
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // right vector = (cos, 0, −sin)
+    let peek = this.leanBlend * motion;
+    if (peek !== 0) peek = this.clampPeek(peek, cos, -sin, eyeNow);
+    const side = bobX + peek * PLAYER.leanOffset;
     camera.position.set(
-      this.position.x + cos * bobX,
-      this.position.y + PLAYER.eye + bobY + this.landDip * motion,
-      this.position.z - sin * bobX,
+      this.position.x + cos * side,
+      this.position.y + eyeNow + bobY + this.landDip * motion,
+      this.position.z - sin * side,
     );
     camera.rotation.order = 'YXZ';
-    camera.rotation.set(this.pitch + bobPitch, this.yaw, this.lean * motion);
+    camera.rotation.set(this.pitch + bobPitch, this.yaw, this.strafeLean * motion - peek * PLAYER.leanRoll);
 
     if (dt > 0) {
       if (Math.abs(camera.fov - this.fov) > 0.01) {
@@ -281,12 +368,37 @@ export class Player {
     }
   }
 
+  /** Shorten a sideways peek (signed, −1..1) so the head never pokes through a wall. */
+  private clampPeek(peek: number, rightX: number, rightZ: number, eyeNow: number): number {
+    const dir = Math.sign(peek);
+    const max = Math.abs(peek) * PLAYER.leanOffset;
+    const eyeY = this.position.y + eyeNow;
+    const pad = 0.16;
+    const step = 0.06;
+    for (let d = step; d <= max + 1e-4; d += step) {
+      const px = this.position.x + rightX * d * dir;
+      const pz = this.position.z + rightZ * d * dir;
+      for (const c of this.colliders) {
+        if (eyeY < c.minY - 0.1 || eyeY > c.maxY + 0.1) continue;
+        const cx = THREE.MathUtils.clamp(px, c.minX, c.maxX);
+        const cz = THREE.MathUtils.clamp(pz, c.minZ, c.maxZ);
+        const dx = px - cx;
+        const dz = pz - cz;
+        if (dx * dx + dz * dz < pad * pad) {
+          const allowed = Math.max(0, d - step);
+          return dir * (allowed / PLAYER.leanOffset);
+        }
+      }
+    }
+    return peek;
+  }
+
   private resolveHorizontal(): void {
     const r = PLAYER.radius;
     for (const c of this.colliders) {
       // skip boxes we're standing on / above, and ones entirely above the head
       if (this.position.y >= c.maxY - 0.001) continue;
-      if (this.position.y + PLAYER.height <= c.minY + 0.001) continue;
+      if (this.position.y + this.bodyHeight <= c.minY + 0.001) continue;
       // low ledges can be stepped up while grounded
       if (this.onGround && c.maxY <= this.position.y + PLAYER.stepHeight + 0.001) continue;
 

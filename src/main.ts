@@ -60,9 +60,11 @@ async function boot(): Promise<void> {
       menuScene = null;
     }
     app.classList.add('is-mission');
+    audio.setInMission(true);
     mission = createMissionOne({
       renderer,
       canvas,
+      audio,
       motionEnabled: settings.motion,
       onExit: exitMission,
     });
@@ -78,6 +80,7 @@ async function boot(): Promise<void> {
       mission = null;
     }
     app.classList.remove('is-mission');
+    audio.setInMission(false);
     mountMenu();
     document.querySelector<HTMLButtonElement>('.menu-item[data-action="deploy"]')?.focus({ preventScroll: true });
   }
