@@ -375,7 +375,11 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   const veilText = document.getElementById('g-veil-text') as HTMLElement;
   const resumeBtn = document.getElementById('g-resume') as HTMLButtonElement;
   const abortBtn = document.getElementById('g-abort') as HTMLButtonElement;
+  const hudTitle = document.getElementById('g-hud-tl') as HTMLElement;
   ui.hidden = false;
+  // mission tag slides off-screen left after 5 s
+  hudTitle.classList.remove('is-out');
+  const titleTimer = window.setTimeout(() => hudTitle.classList.add('is-out'), 5000);
 
   let locked = false;
   let everLocked = false;
@@ -572,6 +576,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
 
       renderer.shadowMap.enabled = false;
       renderer.toneMappingExposure = 1.0;
+      window.clearTimeout(titleTimer);
+      hudTitle.classList.remove('is-out');
       ui.hidden = true;
       veil.classList.remove('is-hidden');
       keys.clear();

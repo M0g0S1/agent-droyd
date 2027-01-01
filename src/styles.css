@@ -1084,6 +1084,11 @@ kbd {
   .boot-bar i {
     transform: scaleX(1);
   }
+  .g-hud-tl.is-out {
+    animation: none !important;
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -1186,6 +1191,24 @@ kbd {
   top: clamp(20px, 3vh, 32px);
 }
 
+/* mission tag: slides off-screen left and disappears */
+.g-hud-tl.is-out {
+  animation: hud-title-out 700ms cubic-bezier(0.45, 0, 0.2, 1) forwards;
+}
+
+@keyframes hud-title-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+    visibility: visible;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(calc(-100% - var(--pad-x) - 48px));
+    visibility: hidden;
+  }
+}
+
 .g-kicker {
   font-family: var(--font-ui);
   font-weight: 600;
@@ -1210,36 +1233,6 @@ kbd {
   font-size: 12px;
   letter-spacing: 0.02em;
   color: var(--ink-faint);
-}
-
-.g-hud-bl {
-  left: var(--pad-x);
-  right: var(--pad-x);
-  bottom: clamp(18px, 3vh, 28px);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 22px;
-  font-family: var(--font-ui);
-  font-weight: 500;
-  font-size: 12px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--ink-dim);
-}
-
-.g-hud-bl span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.g-hud-bl kbd {
-  min-width: 0;
-  padding: 2px 5px;
-  font-size: 11px;
-  background: rgba(8, 7, 6, 0.45);
-  border-color: rgba(236, 231, 219, 0.28);
 }
 
 /* pause / capture veil */

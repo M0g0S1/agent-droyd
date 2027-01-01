@@ -246,7 +246,7 @@ export function initUi(opts: UiOptions): void {
       <div class="credits-foot">
         Score — “The Weight of Air – Katabasis I” by Scott Buckley (scottbuckley.com.au), CC BY 4.0<br />
         Sound effects — Kenney RPG, Impact &amp; Interface Sounds, CC0<br />
-        Build v0.6.2 — main menu + Operation 01 test range
+        Build v0.6.3 — main menu + Operation 01 test range
       </div>
     `;
   }
