@@ -9,13 +9,31 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import droydUrl from '../../assets/images/droyd.png';
+import droydUrl from '../../assets/images/droyd.webp';
 
 export interface MenuSceneApi {
   setPointer(x: number, y: number): void;
   setMotionEnabled(on: boolean): void;
   setBloomEnabled(on: boolean): void;
   dispose(): void;
+}
+
+// Fetch + decode the Droyd sprite up front so the menu never draws an empty crest.
+export function loadDroydSprite(): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.fetchPriority = 'high';
+    img.onload = () => {
+      const decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve();
+      decoded.then(
+        () => resolve(img),
+        () => resolve(img), // already loaded; decode failure is non-fatal
+      );
+    };
+    img.onerror = () => reject(new Error('Droyd sprite failed to load'));
+    img.src = droydUrl;
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -232,7 +250,7 @@ function makeStake(mat: THREE.Material): THREE.Group {
 
 const FOG_COLOR = 0xa39f95;
 
-export function createMenuScene(canvas: HTMLCanvasElement): MenuSceneApi {
+export function createMenuScene(canvas: HTMLCanvasElement, droydSprite?: HTMLImageElement | null): MenuSceneApi {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const pixelRatio = Math.min(window.devicePixelRatio, 2);
   renderer.setPixelRatio(pixelRatio);
@@ -300,7 +318,8 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuSceneApi {
 
   /* --- Agent Droyd — 2D sprite billboard ---------------------------------- */
 
-  const droydTex = new THREE.TextureLoader().load(droydUrl);
+  const droydTex = droydSprite ? new THREE.Texture(droydSprite) : new THREE.TextureLoader().load(droydUrl);
+  if (droydSprite) droydTex.needsUpdate = true; // already fetched + decoded by loadDroydSprite()
   droydTex.colorSpace = THREE.SRGBColorSpace;
   droydTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 

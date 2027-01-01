@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu** (v0.5.4).
+A satirical browser FPS. Current build: **main menu** (v0.5.5).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -15,7 +15,7 @@ npm run preview  # serve the production build
 
 ## What's in the menu
 
-World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. Silhouetted rifle-stakes topped with helmets recede into the mist either side of the crest; Agent Droyd stands on the mound crest as a full-colour 2D sprite billboard (`assets/images/droyd.png`) that always faces the camera and breathes gently. Drifting cloud backdrop, mist banks, dust, film grain, scratches, gate weave. No story, characters, or mission names on the surface.
+World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. Silhouetted rifle-stakes topped with helmets recede into the mist either side of the crest; Agent Droyd stands on the mound crest as a full-colour 2D sprite billboard (`assets/images/droyd.webp`, preloaded and decoded behind the boot card) that always faces the camera and breathes gently. Drifting cloud backdrop, mist banks, dust, film grain, scratches, gate weave. No story, characters, or mission names on the surface.
 
 - **Logo** — worn slab wordmark (Ultra + turbulence mask) lower-left; `A BIGGATECH DEFENSE INITIATIVE PRODUCTION // BAY 01`.
 - **Bottom strip** — DEPLOY / SETTINGS / CREDITS in Barlow Condensed, active item in red with a red underline; typewriter key-hint row and legal line beneath.
@@ -39,7 +39,8 @@ public/audio/
   bgm-katabasis-i.mp3   menu loop (crossfaded seam)
   sfx-hover.mp3  sfx-select.mp3  sfx-back.mp3  sfx-deny.mp3
 assets/images/
-  droyd.png         Agent Droyd character sprite (1086×1448 RGBA)
+  droyd.png         Agent Droyd character source art (1086×1448 RGBA)
+  droyd.webp        Delivery copy of the sprite (q92, ~240 KB, preloaded before boot lifts)
 ```
 
 ## Audio credits

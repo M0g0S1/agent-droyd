@@ -2,7 +2,7 @@
 // AGENT DROYD — boot the main menu: fonts, 3D bay scene, UI, audio.
 
 import './styles.css';
-import { createMenuScene, type MenuSceneApi } from './menu/scene';
+import { createMenuScene, loadDroydSprite, type MenuSceneApi } from './menu/scene';
 import { MenuAudio } from './menu/audio';
 import { applyCssSettings, initUi, loadSettings, saveSettings, type UiSettings } from './menu/ui';
 
@@ -21,6 +21,12 @@ async function boot(): Promise<void> {
   window.addEventListener('pointerdown', unlock, { passive: true });
   window.addEventListener('keydown', unlock);
 
+  // Kick off the Droyd sprite fetch first so it downloads and decodes in parallel with fonts.
+  const droydSprite = loadDroydSprite().catch((err: unknown) => {
+    console.warn('Droyd sprite preload failed — scene will retry.', err);
+    return null;
+  });
+
   // Sky and logo type use Ultra / Barlow Condensed — wait for webfonts (capped).
   try {
     await Promise.race([document.fonts.ready, new Promise<void>((resolve) => window.setTimeout(resolve, 1600))]);
@@ -28,9 +34,12 @@ async function boot(): Promise<void> {
     /* fonts unavailable — fallbacks are fine */
   }
 
+  // Hold the boot card until the sprite is ready — no empty crest flash.
+  const spriteImg = await droydSprite;
+
   let scene: MenuSceneApi | null = null;
   try {
-    scene = createMenuScene(canvas);
+    scene = createMenuScene(canvas, spriteImg);
     scene.setMotionEnabled(settings.motion);
     scene.setBloomEnabled(settings.bloom);
   } catch (err) {
