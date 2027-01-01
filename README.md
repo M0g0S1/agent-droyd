@@ -13,6 +13,8 @@ npm run build    # typecheck + production build to dist/
 npm run preview  # serve the production build
 ```
 
+**Vision / campaign bible (spoilers):** [`VISION.md`](./VISION.md) — pitch, tone, cast, M1–M5, locked mechanics, production state.
+
 ## What's in the menu
 
 World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. Silhouetted rifle-stakes topped with helmets recede into the mist either side of the crest; Agent Droyd stands on the mound crest as a full-colour 2D sprite billboard (`assets/images/droyd.webp`, preloaded and decoded behind the boot card) that always faces the camera and breathes gently. Drifting cloud backdrop, mist banks, dust, film grain, scratches, gate weave. No story, characters, or mission names on the surface.
