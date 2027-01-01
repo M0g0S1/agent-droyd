@@ -85,7 +85,7 @@ Deep in the bunker under the Kremlin. Multi-phase Robot Stalin boss fight — re
 - **SFX** — Kenney packs (CC0): menu hover/select/back/deny; mission concrete footsteps (5 variants), jump, land. All gated by SOUND toggle.
 - **Mission look** — grounded, sun-bleached concrete, PCF shadows, FogExp2, film weave disabled in mission.
 
-## Production state — v0.8.0 (current)
+## Production state — v0.8.1 (current)
 
 Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M0g0S1/agent-droyd`, `main` auto-deploys):
 
@@ -108,6 +108,10 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - **Ammo boxes** — 4 cans around the yard (spawn step, left crates, right yard, back-yard corridor). `F` adds +60 reserve (cap 120), consumes the box, shows `Ammo Full` when reserve is full (F then throws the held item if any).
 - Dummy zones: head target = meshes centred above 1.66 m; everything else is body.
 - Pickup look range 3.7 m ray / 0.33 m proxy sphere (fixes 3.6 m reach for the normalized-scale pickups).
+
+### v0.8.1 — knife slash rework
+- **Knife slash animation rebuilt** in `src/game/viewmodel.ts`: replaced the single sin-envelope twist with a 5-key pose track sampled as offsets from the okc3s rest pose: rest → windup (p 0.10, snapped upright/back right, wrist rolled flat) → strike (p 0.262, horizontal cut through screen centre — matches the 0.11 s hit resolve) → follow-through (p 0.46, carried down-left) → eased return to rest (p 1.0). Easing: easeOutCubic windup, easeInQuad into the hit, easeOutQuad follow-through, easeInOutCubic recovery. `KNIFE` timings unchanged (0.42 s swing, 0.52 s cooldown, 0.11 s hit delay).
+- `viewmodel.debugState()` now also reports `swing`.
 
 ### Next up (not yet started)
 - Enemies as 2D sprite billboards (health, hit reactions, AI) using the dummy/health plumbing.
@@ -135,4 +139,5 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - v0.6.3 — removed bottom controls HUD; mission title tag slides off left after 5 s and disappears (returns on re-entry). Control list lives on the pause veil only.
 - v0.7.0 — health bar (regen) + 3-slot item/inventory system, F pickup/throw priority, physics throws, M4A1 (fire/ADS/reload), OKC-3S knife (slash), flashlight (beam/toggle), training dummy + damage numbers/hitmarker/health bar. New weapon SFX (OpenGameArt CC0 + Kenney layers).
 - v0.8.0 — replaced procedural item + dummy meshes with sourced Poly Pizza GLBs (CC0 + one CC BY 3.0 dummy), flashlight moved to right hand, control hints removed from HUD prompt while holding items, 4 ammo boxes (+60 reserve, cap 120) added around the range.
+- v0.8.1 — knife slash rebuilt as a keyframed windup → strike → follow-through → recover arc timed so the blade crosses screen centre at the hit moment.
 - Campaign decisions locked in chat: 5 missions with an ending; M4 = Red Wave port city / Kirk's broadcast & CONVINCED meter; M4 ends on Stalin's broadcast; Kirk revived at hub after M3; Myron = literacy enforcement; M5 = Robot Stalin multi-phase boss under the Kremlin.

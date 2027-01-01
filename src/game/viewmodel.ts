@@ -27,6 +27,65 @@ const POSE: Record<ItemId, { rest: Pose; aim?: Pose }> = {
 
 const MUZZLE = new THREE.Vector3(0, 0.08, -0.47);
 
+/* --------------------------------------------------------------------------
+   Knife slash — keyframed right-hand cut.
+   Phase runs 0 → 1 across KNIFE.swingTime (0.42 s); the hit resolves at 0.11 s
+   (p ≈ 0.26) as the blade crosses the centre of the screen.
+     0.00  rest (blade angled up-left, held low right)
+     0.10  windup: snapped upright and back to the right, blade rolled flat
+     0.26  strike: horizontal cut slicing through screen centre — hit lands here
+     0.46  follow-through: carried across and down to the left
+     1.00  eased return to the rest guard
+   The blade direction is set by rx/ry (dir = (−sin ry, cos ry sin rx, −cos ry cos rx)),
+   roll about the blade by rz; keys are offsets from the okc3s rest pose.
+   -------------------------------------------------------------------------- */
+
+type Vec3 = readonly [number, number, number];
+
+interface KnifeKey {
+  t: number;
+  /** Offset from the rest pose, camera space (metres). */
+  pos: Vec3;
+  /** Euler offset from the rest pose, XYZ (radians). */
+  rot: Vec3;
+  /** Easing on the segment arriving at this key. */
+  ease: (u: number) => number;
+}
+
+const easeOutCubic = (u: number): number => 1 - (1 - u) ** 3;
+const easeInQuad = (u: number): number => u * u;
+const easeOutQuad = (u: number): number => 1 - (1 - u) * (1 - u);
+const easeInOutCubic = (u: number): number => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
+
+const KNIFE_KEYS: readonly KnifeKey[] = [
+  { t: 0.0, pos: [0, 0, 0], rot: [0, 0, 0], ease: easeOutCubic },
+  { t: 0.10, pos: [0.09, 0.08, 0.04], rot: [0.704, -1.379, 0.8], ease: easeOutCubic },
+  { t: 0.262, pos: [-0.17, 0.06, -0.08], rot: [-0.263, 0.231, -0.4], ease: easeInQuad },
+  { t: 0.46, pos: [-0.38, -0.05, -0.06], rot: [-1.425, -0.074, 0.4], ease: easeOutQuad },
+  { t: 1.0, pos: [0, 0, 0], rot: [0, 0, 0], ease: easeInOutCubic },
+];
+
+/** Sample the slash at phase p into position / rotation offsets. */
+function sampleKnifeSlash(p: number, pos: THREE.Vector3, rot: THREE.Vector3): void {
+  for (let i = 1; i < KNIFE_KEYS.length; i++) {
+    const a = KNIFE_KEYS[i - 1];
+    const b = KNIFE_KEYS[i];
+    if (p > b.t && i < KNIFE_KEYS.length - 1) continue;
+    const u = b.ease(THREE.MathUtils.clamp((p - a.t) / (b.t - a.t), 0, 1));
+    pos.set(
+      THREE.MathUtils.lerp(a.pos[0], b.pos[0], u),
+      THREE.MathUtils.lerp(a.pos[1], b.pos[1], u),
+      THREE.MathUtils.lerp(a.pos[2], b.pos[2], u),
+    );
+    rot.set(
+      THREE.MathUtils.lerp(a.rot[0], b.rot[0], u),
+      THREE.MathUtils.lerp(a.rot[1], b.rot[1], u),
+      THREE.MathUtils.lerp(a.rot[2], b.rot[2], u),
+    );
+    return;
+  }
+}
+
 export interface ViewmodelState {
   /** True while the gun is in ADS. */
   aiming: boolean;
@@ -82,6 +141,8 @@ export class Viewmodel {
   private aimBlend = 0;
   private kick = 0;
   private swing = 0;
+  private readonly swingPos = new THREE.Vector3();
+  private readonly swingRot = new THREE.Vector3();
   private reload = 0;
   private reloadDur = 1;
   private bobT = 0;
@@ -241,27 +302,27 @@ export class Viewmodel {
 
     // knife slash
     if (id === 'okc3s' && this.swing > 0) {
-      const p = 1 - this.swing;
-      const env = Math.sin(Math.min(1, p * 1.12) * Math.PI);
-      x -= env * 0.2;
-      y += env * 0.045;
-      z -= env * 0.17;
-      rxx += env * 0.35;
-      ryy -= env * 1.05;
-      rzz += env * 0.85;
+      sampleKnifeSlash(1 - this.swing, this.swingPos, this.swingRot);
+      x += this.swingPos.x;
+      y += this.swingPos.y;
+      z += this.swingPos.z;
+      rxx += this.swingRot.x;
+      ryy += this.swingRot.y;
+      rzz += this.swingRot.z;
     }
 
     g.position.set(x, y, z);
     g.rotation.set(rxx, ryy, rzz);
   }
 
-  debugState(): { item: ItemId | null; aimBlend: number; kick: number; flash: boolean; lightOn: boolean } {
+  debugState(): { item: ItemId | null; aimBlend: number; kick: number; flash: boolean; lightOn: boolean; swing: number } {
     return {
       item: this.current,
       aimBlend: this.aimBlend,
       kick: this.kick,
       flash: this.flash.visible,
       lightOn: this.lightOn,
+      swing: this.swing,
     };
   }
 }

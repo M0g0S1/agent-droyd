@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.8.0).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.8.1).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -40,7 +40,7 @@ The first playable space — a walled 48×48 m concrete yard on a flat plane, bu
 - **Inventory** — three slots. `1`/`2`/`3` selects a slot and equips its item; pressing the same key while equipped holsters it; mouse wheel cycles filled slots and equips. `F` picks up the item you're looking at (within ~3.6 m; auto-equips; fills the first empty slot, or swaps with the selected slot when full) and otherwise throws the equipped item as a physics object (gravity, wall/floor bounces, becomes a pickup again where it lands). Looking at a pickup always wins over throwing. HUD bottom-center shows the three slots with the active one highlighted.
 - **Items on the range** — M4A1 carbine, OKC-3S knife, flashlight (pickups hover/spin near spawn), all built from sourced GLB models (see model credits below).
   - **M4A1 Carbine** — full-auto, 720 rpm, 30-round mag / 120 reserve, 26 dmg body (×1.6 head), hitscan with recoil kick, spread tightening in ADS, muzzle flash + gunshot SFX. `RMB` aims down sights (FOV 80→58, speed ×0.62, crosshair hidden). `R` reloads (1.55 s, reload dip SFX/anim); dry-fire click + auto reload on empty. Ammo HUD bottom-right.
-  - **OKC-3S Knife** — `LMB` slashes (0.52 s cooldown, 65 dmg, 2.25 m reach) with swing animation and swish/hit SFX.
+  - **OKC-3S Knife** — `LMB` slashes (0.52 s cooldown, 65 dmg, 2.25 m reach, hit at 0.11 s) with a keyframed slash (windup → horizontal strike through screen centre at hit time → follow-through → eased recover, 0.42 s) and swish/hit SFX.
   - **Flashlight** — a warm spotlight beam mounted to the camera plus a lit lens on the viewmodel; `LMB` toggles the light on/off.
   - Each has a first-person viewmodel (equip raise, sway, recoil, ADS/knife/reload animation), held in the right hand.
 - **Ammo boxes** — four 5.56 ammo cans around the yard (on the spawn step, by the left crates, in the right yard near the east wall, and down the corridor in the back yard). `F` on one adds +60 rounds to the rifle reserve (capped at 120) and consumes the box; at full reserve the prompt reads `Ammo Full` and the box stays put.
@@ -62,7 +62,7 @@ src/
     movement.ts      FPS controller: WASD, sprint, jump, crouch, lean, health, ADS, recoil, collision
     models.ts        loads the sourced GLB props at boot, normalizes scale/orientation, clones per instance
     items.ts         item defs + inventory logic + model-backed item meshes (M4A1, OKC-3S, flashlight, ammo)
-    viewmodel.ts     first-person viewmodels: equip, ADS, recoil, muzzle flash, reload, knife swing
+    viewmodel.ts     first-person viewmodels: equip, ADS, recoil, muzzle flash, reload, keyframed knife slash
     dummy.ts         training dummy: bullseye target model, zones, HP, damage numbers, health bar, respawn
     mission1.ts      Operation 01 test range: arena, dummy, pickups, ammo boxes, weapons, HUD, pointer lock
 public/models/
