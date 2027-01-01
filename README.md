@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu** (v0.5.3).
+A satirical browser FPS. Current build: **main menu** (v0.5.4).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -15,7 +15,7 @@ npm run preview  # serve the production build
 
 ## What's in the menu
 
-World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. Silhouetted rifle-stakes topped with helmets recede into the mist either side of the crest; Agent Droyd stands backlit on top of the mound with a pale glowing visor. Drifting cloud backdrop, mist banks, dust, film grain, scratches, gate weave. No story, characters, or mission names on the surface.
+World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. Silhouetted rifle-stakes topped with helmets recede into the mist either side of the crest; Agent Droyd stands on the mound crest as a full-colour 2D sprite billboard (`assets/images/droyd.png`) that always faces the camera and breathes gently. Drifting cloud backdrop, mist banks, dust, film grain, scratches, gate weave. No story, characters, or mission names on the surface.
 
 - **Logo** — worn slab wordmark (Ultra + turbulence mask) lower-left; `A BIGGATECH DEFENSE INITIATIVE PRODUCTION // BAY 01`.
 - **Bottom strip** — DEPLOY / SETTINGS / CREDITS in Barlow Condensed, active item in red with a red underline; typewriter key-hint row and legal line beneath.
@@ -32,13 +32,14 @@ src/
   main.ts            boot: fonts, settings, audio, scene, UI
   styles.css         WaW logo, bottom strip, film FX, panels, responsive
   menu/
-    scene.ts         battlefield scene: sky, terrain, lights, stakes, mists, post
-    robot.ts         Agent Droyd from primitives; silhouette material variant
+    scene.ts         battlefield scene: sky, terrain, lights, Droyd sprite billboard, stakes, mists, post
     audio.ts         score + interface SFX playback (WebAudio buffers + HTML audio loop)
     ui.ts            menu navigation, redacted operations, settings, credits
 public/audio/
   bgm-katabasis-i.mp3   menu loop (crossfaded seam)
   sfx-hover.mp3  sfx-select.mp3  sfx-back.mp3  sfx-deny.mp3
+assets/images/
+  droyd.png         Agent Droyd character sprite (1086×1448 RGBA)
 ```
 
 ## Audio credits

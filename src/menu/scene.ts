@@ -1,14 +1,15 @@
 // language: TypeScript, file: src/menu/scene.ts
 // Main menu 3D scene — World at War battlefield treatment: a fog-blanketed ridge,
 // silhouetted rifle-stakes with helmets receding into the mist, and Agent Droyd
-// backlit on the crest. Full-bleed monochrome with one pale visor glow.
+// on the crest as a camera-facing 2D sprite. Full-bleed monochrome with the
+// character card in full colour.
 
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createDroyd } from './robot';
+import droydUrl from '../../assets/images/droyd.png';
 
 export interface MenuSceneApi {
   setPointer(x: number, y: number): void;
@@ -297,17 +298,33 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuSceneApi {
   lift.target.position.set(1.45, 2.4, 2.55);
   scene.add(lift, lift.target);
 
-  /* --- Agent Droyd -------------------------------------------------------- */
+  /* --- Agent Droyd — 2D sprite billboard ---------------------------------- */
 
-  const droyd = createDroyd(true);
+  const droydTex = new THREE.TextureLoader().load(droydUrl);
+  droydTex.colorSpace = THREE.SRGBColorSpace;
+  droydTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
   const DROYD_X = 1.45;
   const DROYD_Z = 2.55;
-  const DROYD_S = 1.12;
-  droyd.group.scale.setScalar(DROYD_S);
-  const droydGround = gy(DROYD_X, DROYD_Z) - 0.05;
-  droyd.group.position.set(DROYD_X, droydGround, DROYD_Z);
-  droyd.group.rotation.y = -0.26;
-  scene.add(droyd.group);
+  const DROYD_SPRITE_H = 2.72;
+  const DROYD_SPRITE_W = DROYD_SPRITE_H * (1086 / 1448);
+  // bottom transparent padding in droyd.png (opaque pixels end at row 1399 of 1448)
+  const DROYD_FOOT_PAD = (1448 - 1399) / 1448;
+  const droydGround = gy(DROYD_X, DROYD_Z) - 0.145;
+  const droydBaseY = droydGround + DROYD_SPRITE_H * (0.5 - DROYD_FOOT_PAD);
+
+  const droydMat = new THREE.MeshBasicMaterial({
+    map: droydTex,
+    transparent: true,
+    alphaTest: 0.04,
+    depthWrite: false,
+    toneMapped: true,
+    side: THREE.DoubleSide,
+  });
+  const droyd = new THREE.Mesh(new THREE.PlaneGeometry(DROYD_SPRITE_W, DROYD_SPRITE_H), droydMat);
+  droyd.position.set(DROYD_X, droydBaseY, DROYD_Z);
+  droyd.renderOrder = 3; // keep the sprite crisp above the drifting mist banks
+  scene.add(droyd);
 
   /* --- rifle-stakes with helmets ------------------------------------------ */
 
@@ -449,7 +466,6 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuSceneApi {
   const look = new THREE.Vector3();
   let motionEnabled = true;
   let bloomEnabled = true;
-  let glitch = 0;
   let t = 0;
   let lastMs = 0;
 
@@ -492,19 +508,9 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuSceneApi {
       mi.mesh.position.x = mi.baseX + Math.sin(t * 0.045 + mi.phase) * mi.amp * m;
     }
 
-    // droyd idle — breathing stance, slow head scan
-    droyd.group.position.y = droydGround + Math.sin(t * 1.05) * 0.006;
-    droyd.group.rotation.y = -0.26 + smoothPtr.x * 0.06 * m;
-    droyd.head.rotation.y = Math.sin(t * 0.4) * 0.05 + smoothPtr.x * 0.16 * m;
-    droyd.head.rotation.x = -smoothPtr.y * 0.05 * m + Math.sin(t * 0.33 + 1) * 0.012 * m;
-    droyd.scanBar.position.x = Math.sin(t * 2.1) * 0.08;
-
-    // visor glow + micro glitches
-    if (glitch > 0) glitch -= dt;
-    else if (Math.random() < dt * 0.45) glitch = 0.04 + Math.random() * 0.07;
-    const baseGlow = 1.35 + Math.sin(t * 4.6) * 0.08;
-    droyd.visorMat.emissiveIntensity = glitch > 0 ? baseGlow * 0.35 : baseGlow;
-    droyd.coreMat.emissiveIntensity = 0;
+    // droyd idle — 2D sprite always turns to face the camera, with a breathing bob
+    droyd.position.y = droydBaseY + Math.sin(t * 1.05) * 0.01;
+    droyd.rotation.y = Math.atan2(camera.position.x - DROYD_X, camera.position.z - DROYD_Z);
 
     // dust drifting through the backlight
     for (let i = 0; i < DUST; i++) {
@@ -540,6 +546,7 @@ export function createMenuScene(canvas: HTMLCanvasElement): MenuSceneApi {
         else if (mat) mat.dispose();
       });
       skyTex.dispose();
+      droydTex.dispose();
       composer.dispose();
       renderer.dispose();
     },
