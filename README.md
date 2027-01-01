@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.6.1).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.6.2).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -30,11 +30,11 @@ World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. 
 The first playable space — a walled 48×48 m concrete yard on a flat plane, built to exercise the movement engine before the campaign gets layered on. No hostiles, no objectives yet.
 
 - **Arena** — flat concrete deck (4 m expansion-joint grid, stencilled `BAY 01 · TEST RANGE`), 6 m perimeter walls, two 0.9 m low cover walls with red caps, mid-height walls with a 10 m gap and a 3.6 m corridor, back-yard and east walls, steel pillars, and crate stacks (0.9 m bases, 1.6 m tops) to test jumping and landing. Sun + hemisphere lighting with PCF shadows, hazy gradient sky and fog.
-- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `C` toggle crouch, hold `Q` / `E` to lean left / right, `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
-- **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4 m/s, sprint 6.6 m/s, crouch 2.42 m/s (eye 1.68 → 1.04 m, body 1.82 → 1.2 m, can't stand under low cover, jumping uncrouches when there's headroom), 64 m/s² ground accel and 52 m/s² friction, gravity 21 m/s², jump 6.6 m/s (≈1.04 m apex, exact constant-acceleration step so height is frame-rate independent), 0.1 s coyote time, 0.12 s jump buffer, Quake-style air control that keeps sprint-jump momentum, 0.28 m step-up, circle-vs-AABB collision with slide, landing dip, head bob, strafe lean and sprint FOV kick (all camera bob honours the Camera drift setting).
-- **Lean** — hold `Q`/`E` to shift the head 0.42 m sideways with a 0.16 rad roll (grounded only; eases back in the air). Peeking into a wall is clamped by sampling the eye position against colliders (stops 0.16 m off the face).
+- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `Ctrl` toggle crouch, `Q` / `E` toggle lean left / right, `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
+- **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4 m/s, sprint 6.6 m/s, crouch 2.42 m/s (eye 1.68 → 1.04 m, body 1.82 → 1.2 m, can't stand under low cover, a fresh sprint or jump input uncrouches when there's headroom), 64 m/s² ground accel and 52 m/s² friction, gravity 21 m/s², jump 6.6 m/s (≈1.04 m apex, exact constant-acceleration step so height is frame-rate independent), 0.1 s coyote time, 0.12 s jump buffer, Quake-style air control that keeps sprint-jump momentum, 0.28 m step-up, circle-vs-AABB collision with slide, landing dip, head bob, strafe lean and sprint FOV kick (all camera bob honours the Camera drift setting).
+- **Lean** — `Q`/`E` toggle a 0.42 m sideways head shift with a 0.16 rad roll; pressing the same key again (or the other one) centres or flips it. Grounded only; eases back to centre in the air. Peeking into a wall is clamped by sampling the eye position against colliders (stops 0.16 m off the face).
 - **Mission audio** — concrete footsteps (five variants, quieter/slower while crouched, louder/faster while sprinting), a cloth-and-push-off jump cue, and a landing thud scaled by impact speed. The menu score fades out in 0.3 s on entry and pauses; returning to the menu fades it back in. The SOUND toggle gates everything.
-- **HUD** — crosshair, `OPERATION 01 / TRAINING GROUNDS` tag, bottom control legend (`WASD`, Mouse, Space, Shift, C, Q/E, Esc), pause veil in the same unslopped chrome as the menu.
+- **HUD** — crosshair, `OPERATION 01 / TRAINING GROUNDS` tag, bottom control legend (`WASD`, Mouse, Space, Shift, Ctrl, Q/E, Esc), pause veil in the same unslopped chrome as the menu.
 - Read-only `window.__droydMission.getState()` hook exists for automated movement tests.
 
 ## Layout

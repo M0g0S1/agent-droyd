@@ -1,7 +1,7 @@
 // language: TypeScript, file: src/game/movement.ts
-// CoD-style first-person movement on the ground plane: WASD, sprint, buffered jump
-// with coyote time, gravity, AABB collision with circle-vs-box slide, step-up,
-// plus view bob, strafe lean, landing dip and sprint FOV kick.
+// CoD-style first-person movement on the ground plane: WASD, sprint, crouch (Ctrl),
+// lean (Q/E toggles), buffered jump with coyote time, gravity, AABB collision with
+// circle-vs-box slide, step-up, plus view bob, strafe lean, landing dip and sprint FOV kick.
 
 import * as THREE from 'three';
 
@@ -22,12 +22,12 @@ export interface MoveInput {
   sprint: boolean;
   /** True only on the frame the jump key went down. */
   jumpQueued: boolean;
-  /** True only on the frame the crouch key went down (toggles crouch). */
+  /** True only on the frame the crouch key went down (Ctrl toggles crouch). */
   crouchPressed: boolean;
-  /** Held: peek left (Q). */
-  leanLeft: boolean;
-  /** Held: peek right (E). */
-  leanRight: boolean;
+  /** True only on the frame the lean-left key went down (Q toggles). */
+  leanLeftPressed: boolean;
+  /** True only on the frame the lean-right key went down (E toggles). */
+  leanRightPressed: boolean;
 }
 
 export type PlayerEvent =
@@ -92,7 +92,10 @@ export class Player {
   private bobAmp = 0;
   private lastStep = 0;
   private strafeLean = 0;
+  /** −1 left, 0 centred, +1 right — toggled by Q / E. */
+  private leanSide = 0;
   private leanBlend = 0;
+  private prevSprintIntent = false;
   private fov = PLAYER.baseFov;
   private landDip = 0;
   private landVel = 0;
@@ -118,7 +121,9 @@ export class Player {
     this.jumpBuffer = 0;
     this.landDip = 0;
     this.landVel = 0;
+    this.leanSide = 0;
     this.leanBlend = 0;
+    this.prevSprintIntent = false;
     this.lastStep = 0;
   }
 
@@ -131,7 +136,10 @@ export class Player {
   update(dt: number, input: MoveInput): void {
     if (dt <= 0) return;
 
-    /* --- crouch (C toggles; jumping uncrouches if headroom allows) ---------- */
+    /* --- crouch (Ctrl toggles; sprint / jump uncrouch if headroom allows) --- */
+    const sprintIntent = input.sprint && input.forward > 0.5 && Math.abs(input.strafe) < 0.5;
+    const sprintStarted = sprintIntent && !this.prevSprintIntent;
+    this.prevSprintIntent = sprintIntent;
     if (input.crouchPressed) {
       if (this.crouching) {
         if (this.canStand()) this.crouching = false;
@@ -139,9 +147,16 @@ export class Player {
         this.crouching = true;
       }
     }
+    // A fresh sprint input while crouched stands you up so you can actually sprint
+    // (holding Shift+W from before the crouch does not pop you back up).
+    if (this.crouching && sprintStarted && this.canStand()) this.crouching = false;
     if (input.jumpQueued && this.crouching && this.canStand()) this.crouching = false;
     this.crouchBlend += ((this.crouching ? 1 : 0) - this.crouchBlend) * (1 - Math.exp(-dt * 12));
     this.bodyHeight = THREE.MathUtils.lerp(PLAYER.height, PLAYER.crouchHeight, this.crouchBlend);
+
+    /* --- lean (Q / E toggle left / right; same side again centres) --------- */
+    if (input.leanLeftPressed) this.leanSide = this.leanSide === -1 ? 0 : -1;
+    if (input.leanRightPressed) this.leanSide = this.leanSide === 1 ? 0 : 1;
 
     /* --- wish direction (yaw = 0 looks down −Z) --------------------------- */
     const hasWish = input.forward !== 0 || input.strafe !== 0;
@@ -277,8 +292,8 @@ export class Player {
     const strafeTarget = -input.strafe * 0.014 * (this.onGround ? 1 : 0.4) * motion;
     this.strafeLean += (strafeTarget - this.strafeLean) * (1 - Math.exp(-dt * 9));
 
-    // Q / E peek — grounded only; eases back to centre in the air
-    const peekTarget = this.onGround ? (input.leanRight ? 1 : 0) - (input.leanLeft ? 1 : 0) : 0;
+    // Q / E peek — toggled, grounded only; eases back to centre in the air
+    const peekTarget = this.onGround ? this.leanSide : 0;
     this.leanBlend += (peekTarget - this.leanBlend) * (1 - Math.exp(-dt * 10));
 
     const fovTarget = PLAYER.baseFov + this.sprintBlend * 5 * motion;
@@ -316,6 +331,7 @@ export class Player {
     crouching: boolean;
     crouchBlend: number;
     lean: number;
+    leanSide: number;
     lastImpact: number;
   } {
     return {
@@ -332,6 +348,7 @@ export class Player {
       crouching: this.crouching,
       crouchBlend: this.crouchBlend,
       lean: this.leanBlend,
+      leanSide: this.leanSide,
       lastImpact: this.lastImpact,
     };
   }

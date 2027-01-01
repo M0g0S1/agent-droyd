@@ -413,6 +413,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     keys.clear();
     jumpQueued = false;
     crouchQueued = false;
+    leanLeftQueued = false;
+    leanRightQueued = false;
     if (locked) {
       everLocked = true;
       skipMouse = true; // Chromium can report one huge movement delta right after locking
@@ -431,6 +433,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   const keys = new Set<string>();
   let jumpQueued = false;
   let crouchQueued = false;
+  let leanLeftQueued = false;
+  let leanRightQueued = false;
 
   function readMove(): MoveInput {
     const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -441,8 +445,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
       jumpQueued,
       crouchPressed: crouchQueued,
-      leanLeft: keys.has('KeyQ'),
-      leanRight: keys.has('KeyE'),
+      leanLeftPressed: leanLeftQueued,
+      leanRightPressed: leanRightQueued,
     };
   }
 
@@ -452,7 +456,9 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       e.preventDefault();
     }
     if (e.code === 'Space' && !e.repeat) jumpQueued = true;
-    if (e.code === 'KeyC' && !e.repeat) crouchQueued = true;
+    if ((e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat) crouchQueued = true;
+    if (e.code === 'KeyQ' && !e.repeat) leanLeftQueued = true;
+    if (e.code === 'KeyE' && !e.repeat) leanRightQueued = true;
     keys.add(e.code);
   }
 
@@ -510,6 +516,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       player.update(dt, readMove());
       jumpQueued = false;
       crouchQueued = false;
+      leanLeftQueued = false;
+      leanRightQueued = false;
       for (const ev of player.events) {
         if (ev.type === 'step') audio.step(ev.kind);
         else if (ev.type === 'jump') audio.jump();
