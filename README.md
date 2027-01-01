@@ -2,6 +2,8 @@
 
 A satirical browser FPS. Current build: **main menu** (v0.5.3).
 
+**Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
+
 ## Run
 
 ```bash
