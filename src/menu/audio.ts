@@ -1,0 +1,227 @@
+// language: TypeScript, file: src/menu/audio.ts
+// Menu audio — sourced score + interface SFX (no synthesized primitives):
+//   score: "The Weight of Air – Katabasis I" by Scott Buckley (scottbuckley.com.au), CC BY 4.0 — looped, crossfaded
+//   sfx:   Kenney Interface / RPG / Impact Sounds (kenney.nl), CC0 — trimmed, pitched, layered
+// A tiny WebAudio synth fallback only fires if an asset fails to load.
+
+interface SfxDef {
+  url: string;
+  gain: number;
+  rateJitter: number;
+}
+
+const SFX: Record<'hover' | 'select' | 'back' | 'deny', SfxDef> = {
+  hover: { url: 'audio/sfx-hover.mp3', gain: 0.55, rateJitter: 0.04 },
+  select: { url: 'audio/sfx-select.mp3', gain: 0.85, rateJitter: 0 },
+  back: { url: 'audio/sfx-back.mp3', gain: 0.7, rateJitter: 0 },
+  deny: { url: 'audio/sfx-deny.mp3', gain: 0.8, rateJitter: 0 },
+};
+
+const MUSIC_URL = 'audio/bgm-katabasis-i.mp3';
+const MUSIC_VOLUME = 0.62;
+const MASTER_VOLUME = 0.9;
+
+type SfxName = keyof typeof SFX;
+
+export class MenuAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private enabled = true;
+  private gestureSeen = false;
+
+  private music: HTMLAudioElement | null = null;
+  private musicFade: number | null = null;
+
+  private rawBuffers = new Map<SfxName, Promise<ArrayBuffer | null>>();
+  private buffers = new Map<SfxName, AudioBuffer>();
+  private lastHoverAt = 0;
+
+  constructor() {
+    // Kick off asset downloads immediately; decoding waits for the first gesture.
+    (Object.keys(SFX) as SfxName[]).forEach((name) => {
+      this.rawBuffers.set(
+        name,
+        fetch(SFX[name].url)
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .catch(() => null),
+      );
+    });
+    if (typeof Audio !== 'undefined') {
+      const el = new Audio(MUSIC_URL);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      this.music = el;
+    }
+  }
+
+  /** Called on first user gesture so audio is allowed to start. */
+  unlock(): void {
+    this.gestureSeen = true;
+    if (!this.enabled) return;
+    this.ensure();
+    this.startMusic();
+  }
+
+  setEnabled(on: boolean): void {
+    if (on === this.enabled) return;
+    this.enabled = on;
+    if (on) {
+      if (this.gestureSeen) {
+        this.ensure();
+        this.startMusic();
+      }
+      if (this.ctx && this.master) {
+        const now = this.ctx.currentTime;
+        this.master.gain.cancelScheduledValues(now);
+        this.master.gain.setTargetAtTime(MASTER_VOLUME, now, 0.12);
+      }
+    } else if (this.ctx && this.master) {
+      const now = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setTargetAtTime(0, now, 0.08);
+      this.stopMusic(0.18);
+    }
+  }
+
+  private ensure(): boolean {
+    if (!this.enabled) return false;
+    if (!this.ctx) {
+      if (typeof window.AudioContext === 'undefined') return false;
+      const ctx = new AudioContext();
+      const master = ctx.createGain();
+      master.gain.value = MASTER_VOLUME;
+      master.connect(ctx.destination);
+      this.ctx = ctx;
+      this.master = master;
+      void this.decodeSfx(ctx);
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    return true;
+  }
+
+  private async decodeSfx(ctx: AudioContext): Promise<void> {
+    await Promise.all(
+      (Object.keys(SFX) as SfxName[]).map(async (name) => {
+        const raw = await this.rawBuffers.get(name);
+        if (!raw) return;
+        try {
+          const buf = await ctx.decodeAudioData(raw.slice(0));
+          this.buffers.set(name, buf);
+        } catch {
+          /* fallback synth handles it */
+        }
+      }),
+    );
+  }
+
+  /* --- score ------------------------------------------------------------- */
+
+  private fadeMusicTo(target: number, seconds: number, stopAfter = false): void {
+    const el = this.music;
+    if (!el) return;
+    if (this.musicFade !== null) window.clearInterval(this.musicFade);
+    const start = el.volume;
+    const t0 = performance.now();
+    const duration = Math.max(1, seconds * 1000);
+    this.musicFade = window.setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / duration);
+      el.volume = Math.max(0, Math.min(1, start + (target - start) * k));
+      if (k >= 1) {
+        if (this.musicFade !== null) window.clearInterval(this.musicFade);
+        this.musicFade = null;
+        if (stopAfter) el.pause();
+      }
+    }, 40);
+  }
+
+  private startMusic(): void {
+    const el = this.music;
+    if (!el || !this.enabled) return;
+    if (el.paused) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    }
+    this.fadeMusicTo(MUSIC_VOLUME, 1.6);
+  }
+
+  private stopMusic(fadeSeconds: number): void {
+    const el = this.music;
+    if (!el) return;
+    if (el.paused || el.volume <= 0.001) {
+      el.pause();
+      el.volume = 0;
+      return;
+    }
+    this.fadeMusicTo(0, fadeSeconds, true);
+  }
+
+  /* --- interface cues ---------------------------------------------------- */
+
+  private synthFallback(name: SfxName): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const specs: Record<SfxName, [OscillatorType, number, number, number, number]> = {
+      hover: ['sine', 880, 1120, 0.05, 0.035],
+      select: ['triangle', 220, 160, 0.12, 0.1],
+      back: ['triangle', 180, 130, 0.1, 0.08],
+      deny: ['sawtooth', 150, 100, 0.18, 0.07],
+    };
+    const [type, from, to, dur, gain] = specs[name];
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t0);
+    osc.frequency.exponentialRampToValueAtTime(to, t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+
+  private play(name: SfxName): void {
+    if (!this.enabled) return;
+    if (!this.ctx || !this.master) {
+      // First gesture may not have unlocked us yet — try (it is usually inside a gesture).
+      if (this.gestureSeen && this.ensure()) this.play(name);
+      return;
+    }
+    const buf = this.buffers.get(name);
+    if (!buf) {
+      this.synthFallback(name);
+      return;
+    }
+    const def = SFX[name];
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    if (def.rateJitter > 0) src.playbackRate.value = 1 + (Math.random() * 2 - 1) * def.rateJitter;
+    const g = this.ctx.createGain();
+    g.gain.value = def.gain;
+    src.connect(g);
+    g.connect(this.master);
+    src.start();
+  }
+
+  hover(): void {
+    const now = performance.now();
+    if (now - this.lastHoverAt < 45) return;
+    this.lastHoverAt = now;
+    this.play('hover');
+  }
+
+  select(): void {
+    this.play('select');
+  }
+
+  back(): void {
+    this.play('back');
+  }
+
+  deny(): void {
+    this.play('deny');
+  }
+}
