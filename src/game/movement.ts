@@ -28,6 +28,8 @@ export interface MoveInput {
   leanLeftPressed: boolean;
   /** True only on the frame the lean-right key went down (E toggles). */
   leanRightPressed: boolean;
+  /** Right mouse held while aiming a gun. */
+  aiming: boolean;
 }
 
 export type PlayerEvent =
@@ -45,8 +47,13 @@ export const PLAYER = {
   leanOffset: 0.42,
   leanRoll: 0.16,
   baseFov: 80,
+  aimFov: 58,
+  aimSpeedMul: 0.62,
   walkSpeed: 4.4,
   sprintSpeed: 6.6,
+  maxHealth: 100,
+  regenDelay: 4.0,
+  regenRate: 24,
   groundAccel: 64,
   groundFriction: 52,
   /** Quake-style air acceleration multiplier (× wish speed). */
@@ -77,6 +84,7 @@ export class Player {
   sprinting = false;
   crouching = false;
   reducedMotion = false;
+  health: number = PLAYER.maxHealth;
   /** Footstep / jump / landing cues raised during update(); drain after each frame. */
   readonly events: PlayerEvent[] = [];
 
@@ -96,6 +104,8 @@ export class Player {
   private leanSide = 0;
   private leanBlend = 0;
   private prevSprintIntent = false;
+  private aimBlend = 0;
+  private sinceDamage = 99;
   private fov = PLAYER.baseFov;
   private landDip = 0;
   private landVel = 0;
@@ -114,6 +124,9 @@ export class Player {
     this.onGround = true;
     this.sprinting = false;
     this.crouching = false;
+    this.health = PLAYER.maxHealth;
+    this.sinceDamage = 99;
+    this.aimBlend = 0;
     this.sprintBlend = 0;
     this.crouchBlend = 0;
     this.bodyHeight = PLAYER.height;
@@ -133,8 +146,37 @@ export class Player {
     this.pitch = THREE.MathUtils.clamp(this.pitch - dy * PLAYER.sensitivity, -limit, limit);
   }
 
+  /** Apply weapon recoil (radians; positive up = muzzle climbs). */
+  applyRecoil(up: number, side: number): void {
+    const limit = Math.PI / 2 - 0.012;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + up, -limit, limit);
+    this.yaw += side;
+  }
+
+  /** Take damage; health regenerates after a short delay. */
+  damage(amount: number): void {
+    if (amount <= 0 || this.health <= 0) return;
+    this.health = Math.max(0, this.health - amount);
+    this.sinceDamage = 0;
+  }
+
+  /** Current ADS blend, 0..1. */
+  get aim(): number {
+    return this.aimBlend;
+  }
+
   update(dt: number, input: MoveInput): void {
     if (dt <= 0) return;
+
+    /* --- health regen ------------------------------------------------------- */
+    this.sinceDamage += dt;
+    if (this.health > 0 && this.health < PLAYER.maxHealth && this.sinceDamage > PLAYER.regenDelay) {
+      this.health = Math.min(PLAYER.maxHealth, this.health + PLAYER.regenRate * dt);
+    }
+
+    /* --- aim (ADS) blend ---------------------------------------------------- */
+    const aimTarget = input.aiming ? 1 : 0;
+    this.aimBlend += (aimTarget - this.aimBlend) * (1 - Math.exp(-dt * 13));
 
     /* --- crouch (Ctrl toggles; sprint / jump uncrouch if headroom allows) --- */
     const sprintIntent = input.sprint && input.forward > 0.5 && Math.abs(input.strafe) < 0.5;
@@ -169,12 +211,13 @@ export class Player {
     const wz = -cos * nf - sin * ns;
 
     /* --- sprint: forward + shift, not crouched; persists through a sprint-jump */
-    const wantsSprint = input.sprint && input.forward > 0.5 && Math.abs(input.strafe) < 0.5 && !this.crouching;
+    const wantsSprint = input.sprint && input.forward > 0.5 && Math.abs(input.strafe) < 0.5 && !this.crouching && !input.aiming;
     if (wantsSprint && (this.onGround || this.sprinting)) this.sprinting = true;
     else if (!wantsSprint) this.sprinting = false;
     this.sprintBlend += ((this.sprinting ? 1 : 0) - this.sprintBlend) * (1 - Math.exp(-dt * 9));
     const crouchMul = THREE.MathUtils.lerp(1, PLAYER.crouchSpeedMul, this.crouchBlend);
-    const maxSpeed = THREE.MathUtils.lerp(PLAYER.walkSpeed, PLAYER.sprintSpeed, this.sprintBlend) * crouchMul;
+    const aimMul = THREE.MathUtils.lerp(1, PLAYER.aimSpeedMul, this.aimBlend);
+    const maxSpeed = THREE.MathUtils.lerp(PLAYER.walkSpeed, PLAYER.sprintSpeed, this.sprintBlend) * crouchMul * aimMul;
 
     /* --- horizontal acceleration ------------------------------------------ */
     if (this.onGround) {
@@ -296,8 +339,9 @@ export class Player {
     const peekTarget = this.onGround ? this.leanSide : 0;
     this.leanBlend += (peekTarget - this.leanBlend) * (1 - Math.exp(-dt * 10));
 
-    const fovTarget = PLAYER.baseFov + this.sprintBlend * 5 * motion;
-    this.fov += (fovTarget - this.fov) * (1 - Math.exp(-dt * 9));
+    const moveFov = PLAYER.baseFov + this.sprintBlend * 5 * motion;
+    const fovTarget = THREE.MathUtils.lerp(moveFov, PLAYER.aimFov, this.aimBlend);
+    this.fov += (fovTarget - this.fov) * (1 - Math.exp(-dt * (input.aiming ? 15 : 9)));
   }
 
   /** Can the player stand up here, or is there something overhead? */
@@ -332,6 +376,8 @@ export class Player {
     crouchBlend: number;
     lean: number;
     leanSide: number;
+    health: number;
+    aimBlend: number;
     lastImpact: number;
   } {
     return {
@@ -349,6 +395,8 @@ export class Player {
       crouchBlend: this.crouchBlend,
       lean: this.leanBlend,
       leanSide: this.leanSide,
+      health: this.health,
+      aimBlend: this.aimBlend,
       lastImpact: this.lastImpact,
     };
   }

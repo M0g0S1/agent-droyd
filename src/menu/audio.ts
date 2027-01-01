@@ -3,6 +3,8 @@
 //   score: "The Weight of Air – Katabasis I" by Scott Buckley (scottbuckley.com.au), CC BY 4.0 — looped, crossfaded
 //   menu sfx: Kenney Interface / RPG / Impact Sounds (kenney.nl), CC0 — trimmed, pitched, layered
 //   mission sfx: Kenney Impact Sounds concrete footsteps + soft impacts, RPG Audio cloth (kenney.nl), CC0
+//   weapon sfx:  OpenGameArt CC0 — "Gunshot Sounds" by Tabasco (SKS takes layered into rifle shots),
+//                "Gun reload sounds" by SpringySpringo (assault rifle reload); Kenney knife/cloth/metal layers
 // A tiny WebAudio synth fallback only fires if a menu cue asset fails to load.
 
 interface SfxDef {
@@ -23,9 +25,24 @@ const SFX = {
   step5: { url: 'audio/sfx-step-5.mp3', gain: 0.42, rateJitter: 0.05 },
   jump: { url: 'audio/sfx-jump.mp3', gain: 0.72, rateJitter: 0.03 },
   land: { url: 'audio/sfx-land.mp3', gain: 0.62, rateJitter: 0.06 },
+  pickup: { url: 'audio/sfx-pickup.mp3', gain: 0.72, rateJitter: 0.03 },
+  throw: { url: 'audio/sfx-throw.mp3', gain: 0.68, rateJitter: 0.05 },
+  drop: { url: 'audio/sfx-drop.mp3', gain: 0.62, rateJitter: 0.08 },
+  click: { url: 'audio/sfx-click.mp3', gain: 0.8, rateJitter: 0.02 },
+  rifle1: { url: 'audio/sfx-rifle-1.mp3', gain: 0.56, rateJitter: 0.03 },
+  rifle2: { url: 'audio/sfx-rifle-2.mp3', gain: 0.56, rateJitter: 0.03 },
+  rifle3: { url: 'audio/sfx-rifle-3.mp3', gain: 0.56, rateJitter: 0.03 },
+  dry: { url: 'audio/sfx-dry.mp3', gain: 0.75, rateJitter: 0.03 },
+  reload: { url: 'audio/sfx-reload.mp3', gain: 0.78, rateJitter: 0 },
+  knifeSwing: { url: 'audio/sfx-knife-swish.mp3', gain: 0.62, rateJitter: 0.06 },
+  knifeHit: { url: 'audio/sfx-knife-hit.mp3', gain: 0.72, rateJitter: 0.04 },
+  hit: { url: 'audio/sfx-hit.mp3', gain: 0.5, rateJitter: 0.06 },
+  impact1: { url: 'audio/sfx-impact-1.mp3', gain: 0.5, rateJitter: 0.08 },
+  impact2: { url: 'audio/sfx-impact-2.mp3', gain: 0.5, rateJitter: 0.08 },
 } satisfies Record<string, SfxDef>;
 
 const STEP_VARIANTS: SfxName[] = ['step1', 'step2', 'step3', 'step4', 'step5'];
+const RIFLE_VARIANTS: SfxName[] = ['rifle1', 'rifle2', 'rifle3'];
 
 export type StepKind = 'walk' | 'sprint' | 'crouch';
 
@@ -273,5 +290,54 @@ export class MenuAudio {
   land(impact: number): void {
     const k = Math.max(0.3, Math.min(1, impact / 9));
     this.play('land', { gainMul: k, rate: 1.08 - k * 0.14 });
+  }
+
+  /* --- item + weapon cues ------------------------------------------------ */
+
+  pickup(): void {
+    this.play('pickup');
+  }
+
+  throwItem(): void {
+    this.play('throw');
+  }
+
+  drop(): void {
+    this.play('drop');
+  }
+
+  click(): void {
+    this.play('click');
+  }
+
+  rifle(): void {
+    const name = RIFLE_VARIANTS[Math.floor(Math.random() * RIFLE_VARIANTS.length)];
+    this.play(name, { rate: 0.96 + Math.random() * 0.06 });
+  }
+
+  dryFire(): void {
+    this.play('dry');
+  }
+
+  reload(): void {
+    this.play('reload');
+  }
+
+  knifeSwing(): void {
+    this.play('knifeSwing');
+  }
+
+  knifeHit(): void {
+    this.play('knifeHit');
+  }
+
+  /** Hitmarker tick on a confirmed enemy hit. */
+  hit(): void {
+    this.play('hit');
+  }
+
+  /** Bullet hitting the world: metal/concrete vs wood. */
+  impact(surface: 'metal' | 'wood'): void {
+    this.play(surface === 'wood' ? 'impact2' : 'impact1');
   }
 }

@@ -78,7 +78,27 @@
 
       <div id="game-ui" hidden>
         <div class="g-vignette" aria-hidden="true"></div>
-        <div class="g-crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+        <div class="g-crosshair" id="g-crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+
+        <div class="g-hud g-hud-health" aria-hidden="true">
+          <div class="g-hud-label">Vitals</div>
+          <div class="g-health"><i id="g-health-fill"></i></div>
+        </div>
+
+        <div class="g-hud g-hud-ammo" id="g-ammo" aria-hidden="true">
+          <div class="g-ammo-count"><span id="g-ammo-mag">30</span><span class="g-ammo-slash">/</span><span id="g-ammo-reserve">120</span></div>
+          <div class="g-ammo-name">M4A1 Carbine</div>
+          <div class="g-ammo-state" id="g-ammo-state"></div>
+        </div>
+
+        <div class="g-hud g-hud-slots" id="g-slots" aria-hidden="true">
+          <div class="g-slot" data-slot="0"><kbd>1</kbd><span class="g-slot-name">Empty</span></div>
+          <div class="g-slot" data-slot="1"><kbd>2</kbd><span class="g-slot-name">Empty</span></div>
+          <div class="g-slot" data-slot="2"><kbd>3</kbd><span class="g-slot-name">Empty</span></div>
+        </div>
+
+        <div class="g-prompt" id="g-prompt" aria-hidden="true"></div>
+        <div class="g-hitmarker" id="g-hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
         <div class="g-hud g-hud-tl" id="g-hud-tl">
           <div class="g-kicker">Operation 01</div>
@@ -95,7 +115,7 @@
               <button class="g-btn g-btn-primary" id="g-resume" type="button">Capture mouse</button>
               <button class="g-btn" id="g-abort" type="button">Abort to menu</button>
             </div>
-            <div class="g-veil-keys">WASD move · Mouse look · Space jump · Shift sprint · Ctrl crouch · Q/E lean · Esc pause</div>
+            <div class="g-veil-keys">WASD move · Mouse look · Space jump · Shift sprint · Ctrl crouch · Q/E lean · 1/2/3 or wheel items · F pick up / throw · LMB fire · RMB aim · R reload</div>
           </div>
         </div>
       </div>

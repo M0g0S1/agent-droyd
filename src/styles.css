@@ -1235,6 +1235,240 @@ kbd {
   color: var(--ink-faint);
 }
 
+/* mission HUD: health bar, inventory slots, ammo, interaction prompt, hitmarker */
+.g-hud-health {
+  left: var(--pad-x);
+  bottom: clamp(20px, 3.4vh, 32px);
+  width: clamp(190px, 17vw, 250px);
+}
+
+.g-hud-label {
+  margin-bottom: 7px;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.g-health {
+  height: 10px;
+  padding: 2px;
+  background: rgba(8, 7, 6, 0.55);
+  border: 1px solid rgba(236, 231, 219, 0.32);
+}
+
+.g-health i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: #cf5a48;
+  transition:
+    width 120ms linear,
+    background-color 200ms var(--ease);
+}
+
+.g-health i.is-low {
+  background: var(--red-bright);
+}
+
+.g-hud-slots {
+  left: 50%;
+  bottom: clamp(20px, 3.4vh, 32px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+}
+
+.g-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 98px;
+  padding: 6px 10px 6px 9px;
+  background: rgba(8, 7, 6, 0.42);
+  border: 1px solid rgba(236, 231, 219, 0.18);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.g-slot kbd {
+  min-width: 0;
+  padding: 2px 5px;
+  font-size: 11px;
+  background: rgba(8, 7, 6, 0.45);
+  border-color: rgba(236, 231, 219, 0.28);
+}
+
+.g-slot.is-filled {
+  color: var(--ink-dim);
+  border-color: rgba(236, 231, 219, 0.3);
+}
+
+.g-slot.is-active {
+  color: var(--ink);
+  background: rgba(8, 7, 6, 0.62);
+  border-color: var(--red-bright);
+  box-shadow: inset 0 -2px 0 var(--red);
+}
+
+.g-slot.is-active kbd {
+  border-color: var(--red-bright);
+  color: var(--ink);
+}
+
+.g-hud-ammo {
+  right: var(--pad-x);
+  bottom: clamp(20px, 3.4vh, 32px);
+  text-align: right;
+  opacity: 0;
+  transition: opacity 160ms var(--ease);
+}
+
+.g-hud-ammo.is-on {
+  opacity: 1;
+}
+
+.g-ammo-count {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.g-ammo-slash {
+  margin: 0 6px;
+  color: var(--ink-faint);
+  font-size: 0.7em;
+}
+
+#g-ammo-reserve {
+  color: var(--ink-dim);
+  font-size: 0.72em;
+}
+
+#g-ammo-mag.is-low {
+  color: var(--red-bright);
+}
+
+.g-ammo-name {
+  margin-top: 6px;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.g-ammo-state {
+  min-height: 14px;
+  margin-top: 4px;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--red-bright);
+}
+
+.g-prompt {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 42px);
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  background: rgba(8, 7, 6, 0.42);
+  border: 1px solid rgba(236, 231, 219, 0.16);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.g-prompt.is-on {
+  opacity: 1;
+}
+
+.g-crosshair {
+  transition: opacity 80ms linear;
+}
+
+.g-crosshair.is-ads {
+  opacity: 0;
+}
+
+.g-crosshair.is-melee {
+  opacity: 0.35;
+}
+
+.g-hitmarker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 3;
+  opacity: 0;
+  --hm: rgba(242, 237, 224, 0.95);
+}
+
+.g-hitmarker i {
+  position: absolute;
+  width: 10px;
+  height: 2px;
+  background: var(--hm);
+  box-shadow: 0 0 0 1px rgba(6, 6, 5, 0.45);
+}
+
+.g-hitmarker i:nth-child(1) {
+  transform: translate(6px, -11px) rotate(45deg);
+}
+
+.g-hitmarker i:nth-child(2) {
+  transform: translate(6px, 9px) rotate(-45deg);
+}
+
+.g-hitmarker i:nth-child(3) {
+  transform: translate(-16px, 9px) rotate(45deg);
+}
+
+.g-hitmarker i:nth-child(4) {
+  transform: translate(-16px, -11px) rotate(-45deg);
+}
+
+.g-hitmarker.is-kill {
+  --hm: var(--red-bright);
+}
+
+.g-hitmarker.is-on {
+  animation: hitmark 280ms var(--ease) forwards;
+}
+
+@keyframes hitmark {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* pause / capture veil */
 .g-veil {
   position: absolute;

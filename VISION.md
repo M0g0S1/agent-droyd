@@ -85,7 +85,7 @@ Deep in the bunker under the Kremlin. Multi-phase Robot Stalin boss fight — re
 - **SFX** — Kenney packs (CC0): menu hover/select/back/deny; mission concrete footsteps (5 variants), jump, land. All gated by SOUND toggle.
 - **Mission look** — grounded, sun-bleached concrete, PCF shadows, FogExp2, film weave disabled in mission.
 
-## Production state — v0.6.3 (current)
+## Production state — v0.7.0 (current)
 
 Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M0g0S1/agent-droyd`, `main` auto-deploys):
 
@@ -94,10 +94,15 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4, sprint 6.6 (forward+Shift), crouch (Ctrl toggle; eye 1.68→1.04 m, body 1.82→1.2 m, speed ×0.55, can't stand under low cover, fresh sprint or jump uncrouches when headroom), lean (Q/E toggle, ±0.42 m, ±0.16 rad, grounded, clamped 0.16 m off walls), jump 6.6 (coyote 0.1 s, buffer 0.12 s, Quake air control, sprint-jump momentum), step-up 0.28 m, circle-vs-AABB slide collision, landing dip, bob, strafe lean, sprint FOV 80→85.
 - **Mission audio** — footsteps/jump/land cues; menu score fades out 0.3 s and pauses in mission, back in on exit.
 - **Debug hook** — `window.__droydMission.getState()` read-only state for automated tests.
-- **No shooting, enemies, NPC sprites, visor, weapons, hub, or mission scripting yet.** That is the next build layer (starting with M1 / combat fundamentals).
+### v0.7.0 additions — health bar + item system (test range)
+- **Health bar** — regenerating 100 HP vitals (`Player.health`, `damage()`, 24 HP/s after 4 s delay), bottom-left Vitals bar (red below 35). Ready for enemies; no damage sources in the range except the debug/test hook.
+- **Inventory** — three slots. `1`/`2`/`3` select + equip; same key again holsters; mouse wheel cycles filled slots. `F` picks up the looked-at item (3.4 m range, generous invisible pickup volume; fills first empty slot, auto-equips; swaps with the selected slot when full) or, if not looking at a pickup, throws the equipped item (physics: gravity, wall/tile bounces, lands and resumes hovering as a pickup). Looking at a pickup always takes priority over throwing. HUD bottom-center slots show items + active slot.
+- **Items on the range** (hover/spin near spawn): **M4A1 carbine** (full-auto 720 rpm, 30/120, 26 dmg, ×1.6 headshot, hitscan + recoil + spread, RMB ADS FOV 80→58, R reload 1.55 s, dry-fire/auto-reload, muzzle flash, ammo HUD, first-person viewmodel), **OKC-3S knife** (LMB slash, 65 dmg, 2.25 m reach, 0.52 s cooldown, swing anim), **flashlight** (camera spotlight beam + lit lens + LMB on/off).
+- **Training dummy** at (1.2, 6.4): 120 HP, torso + head bullseyes, hit flash, floating damage numbers, in-world health bar, knockdown, 3 s respawn. Bullet holes mark walls/crates. Hitmarker on confirmed hits (red on kill).
+- **Still not built:** enemy sprites, NPCs, more weapons, visor [V], campaign mission scripting, hub.
 
 ### Next up (not yet started)
-- Shooting (hitscan rifle + sidearm, aim, reload, crosshair feedback), enemies as 2D sprite billboards, hit/death feedback.
+- Enemies as 2D sprite billboards (health, hit reactions, AI) using the dummy/health plumbing.
 - M1 WAKE UP, DROYD: lab-table wake, Bill + Trump brief, tutorial beats → unlocks hub.
 - Hub BIGGALINK ONLINE (3D space, Trump desk, Bill upgrade bench, Myron corner, mission terminal).
 - Visor [V] scan mode.
@@ -119,4 +124,5 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - v0.6.1 — mission footsteps/jump/land SFX; crouch + lean added; menu score pauses in mission.
 - v0.6.2 — crouch moved to Ctrl; lean changed from hold to toggle; sprinting while crouched stands you up (fresh sprint input required; holding Shift+W from before a crouch doesn't pop you up); jump also uncrouches.
 - v0.6.3 — removed bottom controls HUD; mission title tag slides off left after 5 s and disappears (returns on re-entry). Control list lives on the pause veil only.
+- v0.7.0 — health bar (regen) + 3-slot item/inventory system, F pickup/throw priority, physics throws, M4A1 (fire/ADS/reload), OKC-3S knife (slash), flashlight (beam/toggle), training dummy + damage numbers/hitmarker/health bar. New weapon SFX (OpenGameArt CC0 + Kenney layers).
 - Campaign decisions locked in chat: 5 missions with an ending; M4 = Red Wave port city / Kirk's broadcast & CONVINCED meter; M4 ends on Stalin's broadcast; Kirk revived at hub after M3; Myron = literacy enforcement; M5 = Robot Stalin multi-phase boss under the Kremlin.

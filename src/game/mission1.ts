@@ -1,11 +1,36 @@
 // language: TypeScript, file: src/game/mission1.ts
-// Operation 01 — Training Grounds. Test range for the movement engine: a walled
-// concrete yard on a flat plane, a handful of cover walls, crates and pillars,
-// and a pointer-locked CoD-style FPS controller.
+// Operation 01 — Training Grounds. Walled concrete test range: CoD-style controller,
+// health bar, 3-slot item system (pick up / equip / throw), M4A1 carbine, OKC-3S
+// knife, flashlight, and a bullseye training dummy with floating damage numbers.
 
 import * as THREE from 'three';
 import type { MenuAudio } from '../menu/audio';
+import { TrainingDummy, type DummyZone } from './dummy';
+import {
+  GUN,
+  ITEM_DEFS,
+  Inventory,
+  KNIFE,
+  WORLD_SCALE,
+  buildItemMesh,
+  type ItemId,
+} from './items';
 import { Player, PLAYER, type Collider, type MoveInput } from './movement';
+import { Viewmodel } from './viewmodel';
+
+interface WorldPickup {
+  id: ItemId;
+  group: THREE.Group;
+  /** Resting: ground contact point. Flying: item centre. */
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  flying: boolean;
+  spinAxis: THREE.Vector3;
+  spinSpeed: number;
+  age: number;
+  seed: number;
+  bounced: boolean;
+}
 
 export interface MissionOneOptions {
   renderer: THREE.WebGLRenderer;
@@ -286,6 +311,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
 
   /* --- colliders + boxes --------------------------------------------------- */
   const colliders: Collider[] = [];
+  const shootTargets: THREE.Object3D[] = [floor];
 
   function addBox(
     x: number,
@@ -302,6 +328,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     mesh.castShadow = opts2.cast ?? true;
     mesh.receiveShadow = opts2.receive ?? true;
     scene.add(mesh);
+    mesh.userData.surface = mat === matCrate ? 'wood' : 'concrete';
+    shootTargets.push(mesh);
     if (opts2.collide ?? true) {
       colliders.push({
         minX: x - w / 2,
@@ -368,6 +396,26 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   const player = new Player(colliders, spawn, 0);
   player.reducedMotion = opts.motionEnabled === false;
 
+  /* --- dummy, pickups, viewmodel, flashlight ------------------------------ */
+  scene.add(camera);
+  const dummy = new TrainingDummy(scene, colliders, textures, 1.2, 6.4);
+  const shootables: THREE.Object3D[] = [...shootTargets, ...dummy.targets];
+
+  const inventory = new Inventory();
+  const viewmodel = new Viewmodel(camera, textures);
+  const pickups: WorldPickup[] = [];
+  const pickupRoots: THREE.Object3D[] = [];
+
+  // wrist-mounted flashlight beam (on only while the flashlight is equipped + switched on)
+  const torch = new THREE.SpotLight(0xfff0cf, 0, 42, 0.5, 0.65, 1.45);
+  torch.position.set(0.12, -0.08, 0.05);
+  const torchTarget = new THREE.Object3D();
+  torchTarget.position.set(0.02, -0.04, -2);
+  camera.add(torch);
+  camera.add(torchTarget);
+  torch.target = torchTarget;
+  torch.visible = false;
+
   /* --- HUD / veil ---------------------------------------------------------- */
   const ui = document.getElementById('game-ui') as HTMLElement;
   const veil = document.getElementById('g-veil') as HTMLElement;
@@ -376,6 +424,15 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   const resumeBtn = document.getElementById('g-resume') as HTMLButtonElement;
   const abortBtn = document.getElementById('g-abort') as HTMLButtonElement;
   const hudTitle = document.getElementById('g-hud-tl') as HTMLElement;
+  const crosshairEl = document.getElementById('g-crosshair') as HTMLElement;
+  const healthFill = document.getElementById('g-health-fill') as HTMLElement;
+  const ammoEl = document.getElementById('g-ammo') as HTMLElement;
+  const ammoMag = document.getElementById('g-ammo-mag') as HTMLElement;
+  const ammoReserve = document.getElementById('g-ammo-reserve') as HTMLElement;
+  const ammoState = document.getElementById('g-ammo-state') as HTMLElement;
+  const promptEl = document.getElementById('g-prompt') as HTMLElement;
+  const hitmarkerEl = document.getElementById('g-hitmarker') as HTMLElement;
+  const slotEls = Array.from(document.querySelectorAll<HTMLElement>('#g-slots .g-slot'));
   ui.hidden = false;
   // mission tag slides off-screen left after 5 s
   hudTitle.classList.remove('is-out');
@@ -419,6 +476,10 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     crouchQueued = false;
     leanLeftQueued = false;
     leanRightQueued = false;
+    interactQueued = false;
+    reloadQueued = false;
+    fireHeld = false;
+    aimHeld = false;
     if (locked) {
       everLocked = true;
       skipMouse = true; // Chromium can report one huge movement delta right after locking
@@ -439,6 +500,20 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   let crouchQueued = false;
   let leanLeftQueued = false;
   let leanRightQueued = false;
+  let fireHeld = false;
+  let aimHeld = false;
+  let interactQueued = false;
+  let reloadQueued = false;
+  let dryLatch = false;
+  let lightOn = true;
+  const gunState: { mag: number; reserve: number; reloading: number; cooldown: number } = {
+    mag: GUN.magSize,
+    reserve: GUN.reserveMax,
+    reloading: 0,
+    cooldown: 0,
+  };
+  let knifeCooldown = 0;
+  let knifeHitTimer = -1;
 
   function readMove(): MoveInput {
     const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -451,6 +526,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       crouchPressed: crouchQueued,
       leanLeftPressed: leanLeftQueued,
       leanRightPressed: leanRightQueued,
+      aiming: aimHeld && inventory.active === 'm4a1' && gunState.reloading <= 0,
     };
   }
 
@@ -463,6 +539,11 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     if ((e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat) crouchQueued = true;
     if (e.code === 'KeyQ' && !e.repeat) leanLeftQueued = true;
     if (e.code === 'KeyE' && !e.repeat) leanRightQueued = true;
+    if (e.code === 'KeyF' && !e.repeat) interactQueued = true;
+    if (e.code === 'KeyR' && !e.repeat) reloadQueued = true;
+    if ((e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') && !e.repeat) {
+      inventory.pressSlot(Number(e.code.slice(5)) - 1);
+    }
     keys.add(e.code);
   }
 
@@ -477,6 +558,31 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       return;
     }
     player.look(e.movementX, e.movementY);
+  }
+
+  function onMouseDown(e: MouseEvent): void {
+    if (!locked) return;
+    if (e.button === 0) {
+      fireHeld = true;
+      firePress();
+    } else if (e.button === 2) {
+      aimHeld = true;
+    }
+  }
+
+  function onMouseUp(e: MouseEvent): void {
+    if (e.button === 0) fireHeld = false;
+    else if (e.button === 2) aimHeld = false;
+  }
+
+  function onWheel(e: WheelEvent): void {
+    if (!locked || e.deltaY === 0) return;
+    e.preventDefault();
+    inventory.scroll(e.deltaY > 0 ? 1 : -1);
+  }
+
+  function onContextMenu(e: Event): void {
+    e.preventDefault();
   }
 
   function onResize(): void {
@@ -499,14 +605,425 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   window.addEventListener('keyup', onKeyUp, { signal });
   window.addEventListener('blur', () => {
     keys.clear();
+    fireHeld = false;
+    aimHeld = false;
   }, { signal });
   document.addEventListener('mousemove', onMouseMove, { signal });
+  document.addEventListener('mousedown', onMouseDown, { signal });
+  document.addEventListener('mouseup', onMouseUp, { signal });
+  document.addEventListener('wheel', onWheel, { signal, passive: false });
+  window.addEventListener('contextmenu', onContextMenu, { signal });
   window.addEventListener('resize', onResize, { signal });
   veil.addEventListener('click', onVeilClick, { signal });
   resumeBtn.addEventListener('click', () => requestLock(), { signal });
   abortBtn.addEventListener('click', () => onExit(), { signal });
 
   showVeil('ready');
+
+  /* --- item + weapon systems ----------------------------------------------- */
+
+  const raycaster = new THREE.Raycaster();
+  const rayNdc = new THREE.Vector2();
+  const tmpV = new THREE.Vector3();
+  const tmpV2 = new THREE.Vector3();
+  const markNormal = new THREE.Vector3();
+  const normalMat = new THREE.Matrix3();
+
+  let lastActive: ItemId | null = null;
+
+  function updateActiveItem(): void {
+    const active = inventory.active;
+    if (active === lastActive) return;
+    lastActive = active;
+    viewmodel.setItem(active);
+    if (active !== 'm4a1') {
+      gunState.reloading = 0;
+      aimHeld = false;
+    }
+    if (active === 'flashlight') viewmodel.setLightOn(lightOn);
+  }
+
+  // generous invisible hit volume so small spinning items are easy to look at
+  const pickupProxyMat = new THREE.MeshBasicMaterial({ visible: false });
+  const pickupProxyGeo = new THREE.SphereGeometry(0.22, 8, 6);
+
+  function spawnPickup(id: ItemId, x: number, y: number, z: number, flying = false, vel?: THREE.Vector3): WorldPickup {
+    const built = buildItemMesh(id);
+    built.group.scale.setScalar(WORLD_SCALE[id]);
+    built.group.traverse((o) => {
+      o.userData.pickupRoot = built.group;
+      o.castShadow = true;
+    });
+    const proxy = new THREE.Mesh(pickupProxyGeo, pickupProxyMat);
+    proxy.position.set(0, 0.02, -0.04);
+    proxy.castShadow = false;
+    proxy.userData.pickupRoot = built.group;
+    built.group.add(proxy);
+    const p: WorldPickup = {
+      id,
+      group: built.group,
+      pos: new THREE.Vector3(x, y, z),
+      vel: vel ?? new THREE.Vector3(),
+      flying,
+      spinAxis: new THREE.Vector3(0, 1, 0),
+      spinSpeed: 0.9,
+      age: Math.random() * 6,
+      seed: Math.random() * Math.PI * 2,
+      bounced: false,
+    };
+    built.group.userData.pickup = p;
+    built.group.rotation.y = p.seed;
+    scene.add(built.group);
+    pickups.push(p);
+    pickupRoots.push(built.group);
+    return p;
+  }
+
+  function removePickup(p: WorldPickup): void {
+    scene.remove(p.group);
+    p.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else if (mat) mat.dispose();
+    });
+    const i = pickups.indexOf(p);
+    if (i >= 0) pickups.splice(i, 1);
+    const j = pickupRoots.indexOf(p.group);
+    if (j >= 0) pickupRoots.splice(j, 1);
+  }
+
+  function findLookedPickup(): WorldPickup | null {
+    if (destroyed) return null;
+    raycaster.setFromCamera(rayNdc.set(0, 0), camera);
+    raycaster.far = 3.4;
+    const hits = raycaster.intersectObjects(pickupRoots, true);
+    raycaster.far = Infinity;
+    for (const h of hits) {
+      const root = h.object.userData.pickupRoot as THREE.Object3D | undefined;
+      const p = root?.userData.pickup as WorldPickup | undefined;
+      if (p && !p.flying) return p;
+    }
+    return null;
+  }
+
+  function onInteract(): void {
+    const looked = findLookedPickup();
+    if (looked) {
+      const id = looked.id;
+      const gx = looked.pos.x;
+      const gy = looked.pos.y;
+      const gz = looked.pos.z;
+      removePickup(looked);
+      if (inventory.firstEmpty() >= 0) {
+        inventory.add(id);
+      } else {
+        const dropped = inventory.swapActive(id);
+        if (dropped) spawnPickup(dropped, gx, gy, gz);
+      }
+      audio.pickup();
+      return;
+    }
+    if (!inventory.active) return;
+    const id = inventory.takeActive();
+    if (!id) return;
+    if (id === 'm4a1') gunState.reloading = 0;
+    camera.getWorldDirection(tmpV);
+    const start = tmpV2.copy(camera.position).addScaledVector(tmpV, 0.45);
+    start.y -= 0.12;
+    const vel = tmpV.clone().multiplyScalar(9.2);
+    vel.y += 1.7;
+    vel.x += player.velocity.x * 0.5;
+    vel.z += player.velocity.z * 0.5;
+    const p = spawnPickup(id, start.x, start.y, start.z, true, vel);
+    p.spinAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+    p.spinSpeed = 8 + Math.random() * 6;
+    p.vel.copy(vel);
+    audio.throwItem();
+  }
+
+  function groundHeightAt(x: number, z: number, fromY: number): number {
+    let g = 0;
+    for (const c of colliders) {
+      if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
+      if (c.maxY <= fromY + 0.12 && c.maxY > g) g = c.maxY;
+    }
+    return g;
+  }
+
+  function updatePickups(dt: number, simulate: boolean): void {
+    const r = 0.1;
+    for (const p of pickups) {
+      p.age += dt;
+      if (p.flying && simulate) {
+        p.vel.y -= 21 * dt;
+        p.pos.addScaledVector(p.vel, dt);
+        p.group.rotateOnWorldAxis(p.spinAxis, p.spinSpeed * dt);
+        for (const c of colliders) {
+          if (p.pos.y < c.minY || p.pos.y > c.maxY) continue;
+          if (p.pos.y > c.maxY - 0.14 && p.vel.y <= 0) continue; // landing on the top face
+          if (p.pos.x > c.minX - r && p.pos.x < c.maxX + r && p.pos.z > c.minZ - r && p.pos.z < c.maxZ + r) {
+            const dl = p.pos.x - (c.minX - r);
+            const dr = c.maxX + r - p.pos.x;
+            const db = p.pos.z - (c.minZ - r);
+            const df = c.maxZ + r - p.pos.z;
+            const m = Math.min(dl, dr, db, df);
+            if (m === dl) {
+              p.pos.x = c.minX - r;
+              if (p.vel.x > 0) p.vel.x *= -0.35;
+            } else if (m === dr) {
+              p.pos.x = c.maxX + r;
+              if (p.vel.x < 0) p.vel.x *= -0.35;
+            } else if (m === db) {
+              p.pos.z = c.minZ - r;
+              if (p.vel.z > 0) p.vel.z *= -0.35;
+            } else {
+              p.pos.z = c.maxZ + r;
+              if (p.vel.z < 0) p.vel.z *= -0.35;
+            }
+          }
+        }
+        const gy = groundHeightAt(p.pos.x, p.pos.z, p.pos.y);
+        if (p.pos.y - 0.12 < gy) {
+          p.pos.y = gy + 0.12;
+          if (p.vel.y < 0) {
+            const impact = -p.vel.y;
+            p.vel.y = impact > 1.6 ? impact * 0.36 : 0;
+            p.vel.x *= 0.62;
+            p.vel.z *= 0.62;
+            if (!p.bounced && impact > 2.5) {
+              p.bounced = true;
+              audio.drop();
+            }
+            if (Math.abs(p.vel.y) < 1.3 && Math.hypot(p.vel.x, p.vel.z) < 0.6) {
+              p.flying = false;
+              p.vel.set(0, 0, 0);
+              p.pos.y = gy;
+              if (!p.bounced) audio.drop();
+              p.bounced = true;
+            }
+          }
+        }
+      }
+      if (!p.flying) {
+        const hover = 0.46 + Math.sin(p.age * 2.2) * 0.05;
+        p.group.position.set(p.pos.x, p.pos.y + hover, p.pos.z);
+        p.group.rotation.set(0.05, p.age * 0.9 + p.seed, 0);
+      } else {
+        p.group.position.copy(p.pos);
+      }
+    }
+  }
+
+  const marks: THREE.Mesh[] = [];
+  let markIdx = 0;
+  const markGeo = new THREE.CircleGeometry(0.032, 8);
+  const markMat = new THREE.MeshBasicMaterial({
+    color: 0x15120e,
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+
+  function spawnBulletMark(point: THREE.Vector3, object: THREE.Object3D, faceNormal: THREE.Vector3 | null): void {
+    let mark: THREE.Mesh;
+    if (marks.length < 40) {
+      mark = new THREE.Mesh(markGeo, markMat);
+      scene.add(mark);
+      marks.push(mark);
+    } else {
+      mark = marks[markIdx % marks.length];
+      markIdx++;
+    }
+    mark.visible = true;
+    markNormal.copy(faceNormal ?? tmpV.set(0, 1, 0));
+    normalMat.getNormalMatrix(object.matrixWorld);
+    markNormal.applyMatrix3(normalMat).normalize();
+    mark.position.copy(point).addScaledVector(markNormal, 0.012);
+    mark.lookAt(tmpV2.copy(mark.position).add(markNormal));
+    mark.rotateZ(Math.random() * Math.PI * 2);
+    mark.scale.setScalar(0.75 + Math.random() * 0.6);
+  }
+
+  function flashHitmarker(kill: boolean): void {
+    hitmarkerEl.classList.remove('is-on', 'is-kill');
+    void hitmarkerEl.offsetWidth;
+    hitmarkerEl.classList.add('is-on');
+    if (kill) hitmarkerEl.classList.add('is-kill');
+  }
+
+  function shoot(): void {
+    gunState.mag -= 1;
+    gunState.cooldown = 60 / GUN.rpm;
+    audio.rifle();
+    viewmodel.fire();
+    const aim = player.aim;
+    const speed = Math.hypot(player.velocity.x, player.velocity.z);
+    const spread =
+      THREE.MathUtils.lerp(GUN.spreadHip, GUN.spreadAim, aim) + Math.min(1, speed / 6.6) * 0.016 * (1 - aim * 0.7);
+    player.applyRecoil(
+      GUN.recoilUp * (1 - aim * 0.28),
+      (Math.random() * 2 - 1) * GUN.recoilSide * (1 - aim * 0.4),
+    );
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const nx = ((Math.random() + Math.random() - 1) * spread) / halfTan;
+    const ny = ((Math.random() + Math.random() - 1) * spread) / halfTan;
+    raycaster.setFromCamera(rayNdc.set(nx, ny), camera);
+    raycaster.far = 120;
+    const hits = raycaster.intersectObjects(shootables, false);
+    raycaster.far = Infinity;
+    const hit = hits[0];
+    if (!hit) return;
+    const zone = hit.object.userData.dummyZone as DummyZone | undefined;
+    if (zone) {
+      const dmg = Math.round(GUN.damage * (zone === 'head' ? GUN.headMul : 1) + (Math.random() * 4 - 2));
+      const res = dummy.hit(dmg, zone, hit.point);
+      audio.hit();
+      flashHitmarker(res.killed);
+    } else {
+      spawnBulletMark(hit.point, hit.object, hit.face ? hit.face.normal : null);
+      audio.impact(hit.object.userData.surface === 'wood' ? 'wood' : 'metal');
+    }
+  }
+
+  function resolveKnifeHit(): void {
+    raycaster.setFromCamera(rayNdc.set(0, 0), camera);
+    raycaster.far = KNIFE.range;
+    const hits = raycaster.intersectObjects(dummy.targets, false);
+    raycaster.far = Infinity;
+    const hit = hits[0];
+    if (!hit) return;
+    const zone = hit.object.userData.dummyZone as DummyZone;
+    const res = dummy.hit(KNIFE.damage, zone, hit.point);
+    audio.knifeHit();
+    flashHitmarker(res.killed);
+  }
+
+  function firePress(): void {
+    const active = inventory.active;
+    if (active === 'okc3s') {
+      if (knifeCooldown > 0) return;
+      knifeCooldown = KNIFE.cooldown;
+      knifeHitTimer = KNIFE.hitDelay;
+      viewmodel.startSwing();
+      audio.knifeSwing();
+    } else if (active === 'flashlight') {
+      lightOn = !lightOn;
+      viewmodel.setLightOn(lightOn);
+      audio.click();
+    }
+  }
+
+  function startReload(): void {
+    if (gunState.reloading > 0 || gunState.mag >= GUN.magSize || gunState.reserve <= 0) return;
+    gunState.reloading = GUN.reloadTime;
+    viewmodel.startReload(GUN.reloadTime);
+    audio.reload();
+  }
+
+  function updateWeapons(dt: number): void {
+    gunState.cooldown = Math.max(0, gunState.cooldown - dt);
+    if (knifeCooldown > 0) knifeCooldown = Math.max(0, knifeCooldown - dt);
+    if (gunState.reloading > 0) {
+      gunState.reloading -= dt;
+      if (gunState.reloading <= 0) {
+        gunState.reloading = 0;
+        const take = Math.min(GUN.magSize - gunState.mag, gunState.reserve);
+        gunState.mag += take;
+        gunState.reserve -= take;
+      }
+    }
+    if (knifeHitTimer > 0) {
+      knifeHitTimer -= dt;
+      if (knifeHitTimer <= 0) {
+        knifeHitTimer = -1;
+        resolveKnifeHit();
+      }
+    }
+    if (inventory.active !== 'm4a1') {
+      gunState.reloading = 0;
+      dryLatch = false;
+    }
+  }
+
+  function updateTorch(dt: number): void {
+    const on = locked && inventory.active === 'flashlight' && lightOn;
+    const target = on ? 135 : 0;
+    torch.intensity += (target - torch.intensity) * (1 - Math.exp(-dt * 18));
+    torch.visible = on || torch.intensity > 0.2;
+  }
+
+  let slotSig = '';
+  let ammoSig = '';
+  let promptSig = '';
+  let lastHealthPct = -1;
+
+  function updateHud(): void {
+    const pct = Math.round(Math.max(0, Math.min(100, player.health)));
+    if (pct !== lastHealthPct) {
+      lastHealthPct = pct;
+      healthFill.style.width = `${pct}%`;
+      healthFill.classList.toggle('is-low', pct < 35);
+    }
+
+    const sig = inventory.slots.join(',') + '|' + inventory.selected + '|' + inventory.equipped;
+    if (sig !== slotSig) {
+      slotSig = sig;
+      slotEls.forEach((el, i) => {
+        const id = inventory.slots[i];
+        el.classList.toggle('is-filled', id !== null);
+        el.classList.toggle('is-active', inventory.equipped && inventory.selected === i);
+        const name = el.querySelector('.g-slot-name') as HTMLElement;
+        name.textContent = id ? ITEM_DEFS[id].short : 'Empty';
+      });
+    }
+
+    const active = inventory.active;
+    const isGun = active === 'm4a1';
+    const asig = `${isGun}|${gunState.mag}|${gunState.reserve}|${gunState.reloading > 0 ? 1 : 0}`;
+    if (asig !== ammoSig) {
+      ammoSig = asig;
+      ammoEl.classList.toggle('is-on', isGun);
+      if (isGun) {
+        ammoMag.textContent = String(gunState.mag).padStart(2, '0');
+        ammoReserve.textContent = String(gunState.reserve);
+        ammoMag.classList.toggle('is-low', gunState.mag <= 6);
+        ammoState.textContent =
+          gunState.reloading > 0 ? 'Reloading' : gunState.mag === 0 ? (gunState.reserve > 0 ? 'Empty · R' : 'Empty') : '';
+      }
+    }
+
+    crosshairEl.classList.toggle('is-ads', active === 'm4a1' && player.aim > 0.55);
+    crosshairEl.classList.toggle('is-melee', active === 'okc3s');
+
+    let text = '';
+    if (locked) {
+      const looked = findLookedPickup();
+      if (looked) {
+        const def = ITEM_DEFS[looked.id];
+        text = inventory.full ? `F  ·  Swap for ${def.name}` : `F  ·  Pick up ${def.name}`;
+      } else if (active === 'm4a1') {
+        text = gunState.reloading > 0 ? '' : 'LMB Fire  ·  RMB Aim  ·  R Reload  ·  F Throw';
+      } else if (active === 'okc3s') {
+        text = 'LMB Slash  ·  F Throw';
+      } else if (active === 'flashlight') {
+        text = `LMB Light ${lightOn ? 'Off' : 'On'}  ·  F Throw`;
+      }
+    }
+    if (text !== promptSig) {
+      promptSig = text;
+      promptEl.textContent = text;
+      promptEl.classList.toggle('is-on', text !== '');
+    }
+  }
+
+  // starting item pickups scattered across the spawn yard
+  spawnPickup('m4a1', -1.7, 0, 14.3);
+  spawnPickup('okc3s', 1.7, 0, 14.0);
+  spawnPickup('flashlight', 0.0, 0, 12.6);
 
   /* --- loop ---------------------------------------------------------------- */
   let last = 0;
@@ -517,6 +1034,29 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     last = now;
 
     if (locked) {
+      if (interactQueued) {
+        interactQueued = false;
+        onInteract();
+      }
+      if (reloadQueued) {
+        reloadQueued = false;
+        if (inventory.active === 'm4a1') startReload();
+      }
+      updateActiveItem();
+      updateWeapons(dt);
+      if (inventory.active === 'm4a1' && fireHeld && gunState.reloading <= 0) {
+        if (gunState.mag <= 0) {
+          if (!dryLatch) {
+            dryLatch = true;
+            audio.dryFire();
+            if (gunState.reserve > 0) startReload();
+          }
+        } else if (gunState.cooldown <= 0) {
+          shoot();
+        }
+      }
+      if (!fireHeld) dryLatch = false;
+
       player.update(dt, readMove());
       jumpQueued = false;
       crouchQueued = false;
@@ -528,8 +1068,21 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
         else audio.land(ev.impact);
       }
       player.events.length = 0;
+      dummy.update(dt);
+    } else {
+      updateActiveItem();
     }
+    updatePickups(dt, locked);
+    updateTorch(dt);
     player.applyCamera(camera, dt);
+    const activeNow = inventory.active;
+    viewmodel.update(dt, {
+      aiming: locked && activeNow === 'm4a1' && aimHeld && gunState.reloading <= 0,
+      speed: Math.hypot(player.velocity.x, player.velocity.z),
+      onGround: player.onGround,
+      motion: opts.motionEnabled !== false,
+    });
+    updateHud();
     renderer.render(scene, camera);
   }
 
@@ -549,7 +1102,27 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
         fov: camera.fov,
         roll: camera.rotation.z,
       },
+      inventory: {
+        slots: [...inventory.slots],
+        selected: inventory.selected,
+        equipped: inventory.equipped,
+        active: inventory.active,
+      },
+      gun: { mag: gunState.mag, reserve: gunState.reserve, reloading: gunState.reloading },
+      lightOn,
+      torch: torch.intensity,
+      dummy: { hp: dummy.hp, maxHp: dummy.maxHp, alive: dummy.alive, x: dummy.position.x, z: dummy.position.z },
+      pickups: pickups.map((p) => ({
+        id: p.id,
+        x: +p.pos.x.toFixed(2),
+        y: +p.pos.y.toFixed(2),
+        z: +p.pos.z.toFixed(2),
+        flying: p.flying,
+      })),
+      viewmodel: viewmodel.debugState(),
+      prompt: promptEl.textContent ?? '',
     }),
+    damagePlayer: (n: number) => player.damage(n),
   };
 
   return {
@@ -574,10 +1147,21 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       for (const t of textures) t.dispose();
       skyTex.dispose();
 
+      markGeo.dispose();
+      markMat.dispose();
+      pickupProxyGeo.dispose();
+      pickupProxyMat.dispose();
       renderer.shadowMap.enabled = false;
       renderer.toneMappingExposure = 1.0;
       window.clearTimeout(titleTimer);
       hudTitle.classList.remove('is-out');
+      promptEl.classList.remove('is-on');
+      promptEl.textContent = '';
+      hitmarkerEl.classList.remove('is-on', 'is-kill');
+      crosshairEl.classList.remove('is-ads', 'is-melee');
+      ammoEl.classList.remove('is-on');
+      healthFill.style.width = '100%';
+      healthFill.classList.remove('is-low');
       ui.hidden = true;
       veil.classList.remove('is-hidden');
       keys.clear();

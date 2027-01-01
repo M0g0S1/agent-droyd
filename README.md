@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.6.3).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.7.0).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -29,14 +29,22 @@ World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. 
 
 ## Operation 01 — Training Grounds (test range)
 
-The first playable space — a walled 48×48 m concrete yard on a flat plane, built to exercise the movement engine before the campaign gets layered on. No hostiles, no objectives yet.
+The first playable space — a walled 48×48 m concrete yard on a flat plane, built to exercise the movement, health and item systems before the campaign gets layered on. No hostiles, no objectives yet.
 
 - **Arena** — flat concrete deck (4 m expansion-joint grid, stencilled `BAY 01 · TEST RANGE`), 6 m perimeter walls, two 0.9 m low cover walls with red caps, mid-height walls with a 10 m gap and a 3.6 m corridor, back-yard and east walls, steel pillars, and crate stacks (0.9 m bases, 1.6 m tops) to test jumping and landing. Sun + hemisphere lighting with PCF shadows, hazy gradient sky and fog.
-- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `Ctrl` toggle crouch, `Q` / `E` toggle lean left / right, `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
+- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `Ctrl` toggle crouch, `Q` / `E` toggle lean left / right, `1`/`2`/`3` or mouse wheel select inventory slots (same key again holsters), `F` pick up / throw, `LMB` fire / slash / toggle light, `RMB` aim (rifle), `R` reload, `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
 - **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4 m/s, sprint 6.6 m/s, crouch 2.42 m/s (eye 1.68 → 1.04 m, body 1.82 → 1.2 m, can't stand under low cover, a fresh sprint or jump input uncrouches when there's headroom), 64 m/s² ground accel and 52 m/s² friction, gravity 21 m/s², jump 6.6 m/s (≈1.04 m apex, exact constant-acceleration step so height is frame-rate independent), 0.1 s coyote time, 0.12 s jump buffer, Quake-style air control that keeps sprint-jump momentum, 0.28 m step-up, circle-vs-AABB collision with slide, landing dip, head bob, strafe lean and sprint FOV kick (all camera bob honours the Camera drift setting).
 - **Lean** — `Q`/`E` toggle a 0.42 m sideways head shift with a 0.16 rad roll; pressing the same key again (or the other one) centres or flips it. Grounded only; eases back to centre in the air. Peeking into a wall is clamped by sampling the eye position against colliders (stops 0.16 m off the face).
 - **Mission audio** — concrete footsteps (five variants, quieter/slower while crouched, louder/faster while sprinting), a cloth-and-push-off jump cue, and a landing thud scaled by impact speed. The menu score fades out in 0.3 s on entry and pauses; returning to the menu fades it back in. The SOUND toggle gates everything.
-- **HUD** — crosshair, `OPERATION 01 / TRAINING GROUNDS` tag (slides off-screen left after 5 s and disappears), pause veil in the same unslopped chrome as the menu (controls listed there).
+- **Health** — regenerating vitals (100 HP): `Player.health`, `damage()`; regen 24 HP/s after a 4 s delay. Bottom-left Vitals bar in the HUD (turns bright red below 35). Fall/impact damage isn't wired yet — the bar is ready for enemies.
+- **Inventory** — three slots. `1`/`2`/`3` selects a slot and equips its item; pressing the same key while equipped holsters it; mouse wheel cycles filled slots and equips. `F` picks up the item you're looking at (within 3.4 m; auto-equips; fills the first empty slot, or swaps with the selected slot when full) and otherwise throws the equipped item as a physics object (gravity, wall/floor bounces, becomes a pickup again where it lands). Looking at a pickup always wins over throwing. HUD bottom-center shows the three slots with the active one highlighted.
+- **Items on the range** — M4A1 carbine, OKC-3S knife, flashlight (pickups hover/spin near spawn).
+  - **M4A1 Carbine** — full-auto, 720 rpm, 30-round mag / 120 reserve, 26 dmg body (×1.6 head), hitscan with recoil kick, spread tightening in ADS, muzzle flash + gunshot SFX. `RMB` aims down sights (FOV 80→58, speed ×0.62, crosshair hidden). `R` reloads (1.55 s, reload dip SFX/anim); dry-fire click + auto reload on empty. Ammo HUD bottom-right.
+  - **OKC-3S Knife** — `LMB` slashes (0.52 s cooldown, 65 dmg, 2.25 m reach) with swing animation and swish/hit SFX.
+  - **Flashlight** — a warm spotlight beam mounted to the camera plus a lit lens on the viewmodel; `LMB` toggles the light on/off.
+  - Each has a first-person viewmodel (equip raise, sway, recoil, ADS/knife/reload animation).
+- **Training dummy** — bullseye torso + head target at (1.2, 6.4): 120 HP, headshots ×1.6, hit flash, floating damage numbers, in-world health bar, knockdown at 0 HP and auto-respawn after 3 s. Bullets leave marks on walls/crates.
+- **HUD** — crosshair (hides in ADS, dims for knife), floating hitmarker, interaction/controls prompt, Vitals bar, inventory slots, ammo counter, `OPERATION 01 / TRAINING GROUNDS` tag (slides off-screen left after 5 s and disappears), pause veil in the same unslopped chrome as the menu (full controls listed there).
 - Read-only `window.__droydMission.getState()` hook exists for automated movement tests.
 
 ## Layout
@@ -50,12 +58,18 @@ src/
     audio.ts         score + interface + mission SFX playback (WebAudio buffers + HTML audio loop)
     ui.ts            menu navigation, redacted operations, settings, credits
   game/
-    movement.ts      FPS controller: WASD, sprint, jump, gravity, collision, view effects
-    mission1.ts      Operation 01 test range: arena, lighting, pointer lock, HUD, pause veil
+    movement.ts      FPS controller: WASD, sprint, jump, crouch, lean, health, ADS, recoil, collision
+    items.ts         item defs + inventory logic + procedural item meshes (M4A1, OKC-3S, flashlight)
+    viewmodel.ts     first-person viewmodels: equip, ADS, recoil, muzzle flash, reload, knife swing
+    dummy.ts         training dummy: bullseye targets, HP, damage numbers, health bar, respawn
+    mission1.ts      Operation 01 test range: arena, dummy, pickups, weapons, HUD, pointer lock, pause veil
 public/audio/
   bgm-katabasis-i.mp3   menu loop (crossfaded seam)
   sfx-hover.mp3  sfx-select.mp3  sfx-back.mp3  sfx-deny.mp3
   sfx-step-1..5.mp3  sfx-jump.mp3  sfx-land.mp3   mission cues
+  sfx-rifle-1..3.mp3  sfx-reload.mp3  sfx-dry.mp3  sfx-hit.mp3  weapon cues
+  sfx-knife-swish.mp3  sfx-knife-hit.mp3  sfx-pickup.mp3  sfx-throw.mp3  sfx-drop.mp3  sfx-click.mp3
+  sfx-impact-1..2.mp3  world impact cues
 assets/images/
   droyd.png         Agent Droyd character source art (1086×1448 RGBA)
   droyd.webp        Delivery copy of the sprite (q92, ~240 KB, preloaded before boot lifts)
@@ -66,6 +80,7 @@ assets/images/
 - **Score** — "The Weight of Air – Katabasis I" by Scott Buckley (scottbuckley.com.au), licensed under CC BY 4.0. Slow, dark string-orchestra piece with low strings as the spine; looped for the menu with a 3 s crossfade and mastered to about −20 LUFS.
 - **Interface audio** — Kenney packs (kenney.nl), CC0: hover tick from Interface Sounds; select metal latch + faint wood body from RPG Audio / Impact Sounds; back book-close from RPG Audio; deny damped plate hit from Impact Sounds. Trimmed, pitched, layered with ffmpeg.
 - **Mission audio** — Kenney Impact Sounds (CC0): `footstep_concrete_000..004` as the five footsteps; `impactSoft_medium_001` + `footstep_concrete_004` layered and pitched down as the landing thud. Kenney RPG Audio (CC0): `cloth2` + pitched `footstep_concrete_001` as the jump cue. All trimmed, layered and encoded to 48 kHz stereo MP3 with ffmpeg.
+- **Weapon audio** — OpenGameArt CC0: "Gunshot Sounds" by Tabasco (SKS takes trimmed into three rifle shots), "Gun reload sounds" by SpringySpringo (assault rifle reload). Kenney layers: knife swish (`knifeSlice`), knife hit (`knifeSlice2` + `impactPunch_medium`), pickup (`clothBelt` + `metalClick`), throw (`cloth3`), drop (`impactWood_light` + `impactSoft_medium`), click/dry-fire (`metalClick`), hitmarker (`impactPunch_medium`), wall impacts (`impactMetal_light`, `impactWood_light`).
 - Playback starts on the first user gesture (browser autoplay rules). The SOUND toggle in SETTINGS fades and pauses the score; a tiny synth fallback covers a failed asset load.
 
 ## Campaign outline (for later missions)
