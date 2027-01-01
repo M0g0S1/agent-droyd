@@ -75,6 +75,38 @@
           </div>
         </div>
       </div>
+
+      <div id="game-ui" hidden>
+        <div class="g-vignette" aria-hidden="true"></div>
+        <div class="g-crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+
+        <div class="g-hud g-hud-tl">
+          <div class="g-kicker">Operation 01</div>
+          <div class="g-title">Training Grounds</div>
+          <div class="g-sub">Test range · no hostiles</div>
+        </div>
+
+        <div class="g-hud g-hud-bl" aria-hidden="true">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>Mouse</kbd> Look</span>
+          <span><kbd>Space</kbd> Jump</span>
+          <span><kbd>Shift</kbd> Sprint</span>
+          <span><kbd>Esc</kbd> Pause</span>
+        </div>
+
+        <div class="g-veil" id="g-veil">
+          <div class="g-veil-card">
+            <div class="g-veil-kicker">Operation 01 — Training Grounds</div>
+            <div class="g-veil-title" id="g-veil-title">Test Range</div>
+            <p class="g-veil-text" id="g-veil-text"></p>
+            <div class="g-veil-actions">
+              <button class="g-btn g-btn-primary" id="g-resume" type="button">Capture mouse</button>
+              <button class="g-btn" id="g-abort" type="button">Abort to menu</button>
+            </div>
+            <div class="g-veil-keys">WASD move · Mouse look · Space jump · Shift sprint · Esc pause</div>
+          </div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

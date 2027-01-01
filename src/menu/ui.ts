@@ -55,6 +55,9 @@ export interface UiOptions {
   audio: MenuAudio;
   getSettings: () => UiSettings;
   onSettingChange: (key: SettingKey, value: boolean) => void;
+  /* Launch Operation 01 (training grounds). */
+  onLaunch: () => void;
+  isMissionActive: () => boolean;
 }
 
 type PanelName = 'operations' | 'settings' | 'credits';
@@ -64,6 +67,7 @@ interface Operation {
   width: number;
   status: string;
   standby: boolean;
+  launchable?: boolean;
   note: string;
 }
 
@@ -72,9 +76,10 @@ const OPERATIONS: Operation[] = [
   {
     code: '01',
     width: 176,
-    status: 'Awaiting build',
+    status: 'Ready',
     standby: true,
-    note: 'Mission build in progress. Droyd is still on the table.',
+    launchable: true,
+    note: 'Training grounds are open. Test range only — no hostiles.',
   },
   {
     code: '02',
@@ -148,18 +153,47 @@ export function initUi(opts: UiOptions): void {
     `;
     const statusEl = panelBody.querySelector<HTMLElement>('#op-status')!;
     const buttons = Array.from(panelBody.querySelectorAll<HTMLButtonElement>('.op'));
+    let selected = -1;
+
+    function launch(): void {
+      audio.select();
+      closePanel();
+      opts.onLaunch();
+    }
+
+    function select(i: number): void {
+      const op = OPERATIONS[i];
+      selected = i;
+      buttons.forEach((b, idx) => {
+        b.classList.toggle('is-selected', idx === i);
+        b.setAttribute('aria-selected', String(idx === i));
+      });
+      statusEl.classList.toggle('is-warn', !op.standby);
+      statusEl.textContent = '';
+      const line = document.createElement('span');
+      line.className = 'panel-status-text';
+      line.textContent = `Operation ${op.code} — ${op.note}`;
+      statusEl.appendChild(line);
+      if (op.launchable) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'op-launch';
+        btn.innerHTML = 'Deploy <span aria-hidden="true">→</span>';
+        btn.addEventListener('pointerenter', () => audio.hover());
+        btn.addEventListener('click', launch);
+        statusEl.appendChild(btn);
+      }
+    }
+
     buttons.forEach((btn, i) => {
       const op = OPERATIONS[i];
       btn.addEventListener('pointerenter', () => audio.hover());
       btn.addEventListener('click', () => {
-        buttons.forEach((b) => {
-          b.classList.remove('is-selected');
-          b.setAttribute('aria-selected', 'false');
-        });
-        btn.classList.add('is-selected');
-        btn.setAttribute('aria-selected', 'true');
-        statusEl.textContent = `Operation ${op.code} — ${op.note}`;
-        statusEl.classList.toggle('is-warn', !op.standby);
+        if (selected === i && op.launchable) {
+          launch();
+          return;
+        }
+        select(i);
         if (op.standby) audio.select();
         else audio.deny();
       });
@@ -212,7 +246,7 @@ export function initUi(opts: UiOptions): void {
       <div class="credits-foot">
         Score — “The Weight of Air – Katabasis I” by Scott Buckley (scottbuckley.com.au), CC BY 4.0<br />
         Interface audio — Kenney RPG, Impact &amp; Interface Sounds, CC0<br />
-        Build v0.5.5 — main menu
+        Build v0.6.0 — main menu + Operation 01 test range
       </div>
     `;
   }
@@ -304,6 +338,7 @@ export function initUi(opts: UiOptions): void {
 
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (opts.isMissionActive()) return;
     if (openPanelName) {
       if (e.key === 'Escape') {
         e.preventDefault();

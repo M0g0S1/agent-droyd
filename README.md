@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu** (v0.5.5).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.6.0).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -19,22 +19,35 @@ World at War main-menu treatment: a full-bleed, fog-blanketed monochrome ridge. 
 
 - **Logo** — worn slab wordmark (Ultra + turbulence mask) lower-left; `A BIGGATECH DEFENSE INITIATIVE PRODUCTION // BAY 01`.
 - **Bottom strip** — DEPLOY / SETTINGS / CREDITS in Barlow Condensed, active item in red with a red underline; typewriter key-hint row and legal line beneath.
-- **DEPLOY** — operations panel: five redacted entries (`OP 01..05 // CLASSIFIED`). OP-01 is `AWAITING BUILD`, the rest `LOCKED`.
+- **DEPLOY** — operations panel: five redacted entries (`OP 01..05 // CLASSIFIED`). OP-01 is `READY` — select it and hit **Deploy** (or click the row again) to enter the training grounds. OP-02..05 remain `LOCKED`.
 - **SETTINGS** — film grain, film wear, camera drift, bloom, sound (persisted in localStorage under `droyd.menu.settings.v2`).
 - **CREDITS** — non-spoiler credits + build stamp.
 - Mouse or keyboard (`← →` / `A D` to move, `Enter` to select, `Esc` or backdrop click to close; lists inside panels use `↑ ↓`).
 - Layouts: desktop (≥1.5 aspect), mid-aspect, and portrait/phone cameras; portrait + narrow widths stack the logo above the bar. `webgl` fallback paints a static radial backdrop.
 
+## Operation 01 — Training Grounds (test range)
+
+The first playable space — a walled 48×48 m concrete yard on a flat plane, built to exercise the movement engine before the campaign gets layered on. No hostiles, no objectives yet.
+
+- **Arena** — flat concrete deck (4 m expansion-joint grid, stencilled `BAY 01 · TEST RANGE`), 6 m perimeter walls, two 0.9 m low cover walls with red caps, mid-height walls with a 10 m gap and a 3.6 m corridor, back-yard and east walls, steel pillars, and crate stacks (0.9 m bases, 1.6 m tops) to test jumping and landing. Sun + hemisphere lighting with PCF shadows, hazy gradient sky and fog.
+- **Controls** — `W A S D` move, mouse look (pointer lock), `Space` jump, `Shift` sprint (forward only), `Esc` releases the cursor and opens the pause veil (Resume / Abort to menu). Clicking Deploy requests pointer lock inside the same gesture.
+- **Movement (`src/game/movement.ts`)** — CoD-style controller: walk 4.4 m/s, sprint 6.6 m/s, 64 m/s² ground accel and 52 m/s² friction, gravity 21 m/s², jump 6.6 m/s (≈1.04 m apex, exact constant-acceleration step so height is frame-rate independent), 0.1 s coyote time, 0.12 s jump buffer, Quake-style air control that keeps sprint-jump momentum, 0.28 m step-up, circle-vs-AABB collision with slide, landing dip, head bob, strafe lean and sprint FOV kick (all camera bob honours the Camera drift setting).
+- **HUD** — crosshair, `OPERATION 01 / TRAINING GROUNDS` tag, bottom control legend, pause veil in the same unslopped chrome as the menu.
+- Read-only `window.__droydMission.getState()` hook exists for automated movement tests.
+
 ## Layout
 
 ```
 src/
-  main.ts            boot: fonts, settings, audio, scene, UI
+  main.ts            boot: fonts, settings, audio, shared renderer, menu ↔ mission switching
   styles.css         WaW logo, bottom strip, film FX, panels, responsive
   menu/
     scene.ts         battlefield scene: sky, terrain, lights, Droyd sprite billboard, stakes, mists, post
     audio.ts         score + interface SFX playback (WebAudio buffers + HTML audio loop)
     ui.ts            menu navigation, redacted operations, settings, credits
+  game/
+    movement.ts      FPS controller: WASD, sprint, jump, gravity, collision, view effects
+    mission1.ts      Operation 01 test range: arena, lighting, pointer lock, HUD, pause veil
 public/audio/
   bgm-katabasis-i.mp3   menu loop (crossfaded seam)
   sfx-hover.mp3  sfx-select.mp3  sfx-back.mp3  sfx-deny.mp3

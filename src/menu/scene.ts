@@ -250,10 +250,8 @@ function makeStake(mat: THREE.Material): THREE.Group {
 
 const FOG_COLOR = 0xa39f95;
 
-export function createMenuScene(canvas: HTMLCanvasElement, droydSprite?: HTMLImageElement | null): MenuSceneApi {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  const pixelRatio = Math.min(window.devicePixelRatio, 2);
-  renderer.setPixelRatio(pixelRatio);
+export function createMenuScene(renderer: THREE.WebGLRenderer, droydSprite?: HTMLImageElement | null): MenuSceneApi {
+  const pixelRatio = renderer.getPixelRatio();
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -567,7 +565,7 @@ export function createMenuScene(canvas: HTMLCanvasElement, droydSprite?: HTMLIma
       skyTex.dispose();
       droydTex.dispose();
       composer.dispose();
-      renderer.dispose();
+      // renderer is owned by main.ts and shared with the mission scene
     },
   };
 }

@@ -1,9 +1,12 @@
 // language: TypeScript, file: src/main.ts
-// AGENT DROYD — boot the main menu: fonts, 3D bay scene, UI, audio.
+// AGENT DROYD — boot the app: fonts, shared WebGL renderer, main menu, and the
+// Operation 01 test range. One renderer on one canvas; scenes are swapped in place.
 
+import * as THREE from 'three';
 import './styles.css';
-import { createMenuScene, loadDroydSprite, type MenuSceneApi } from './menu/scene';
+import { createMissionOne, type MissionHandle } from './game/mission1';
 import { MenuAudio } from './menu/audio';
+import { createMenuScene, loadDroydSprite, type MenuSceneApi } from './menu/scene';
 import { applyCssSettings, initUi, loadSettings, saveSettings, type UiSettings } from './menu/ui';
 
 async function boot(): Promise<void> {
@@ -37,11 +40,55 @@ async function boot(): Promise<void> {
   // Hold the boot card until the sprite is ready — no empty crest flash.
   const spriteImg = await droydSprite;
 
-  let scene: MenuSceneApi | null = null;
+  let renderer: THREE.WebGLRenderer | null = null;
+  let menuScene: MenuSceneApi | null = null;
+  let mission: MissionHandle | null = null;
+  let inMission = false;
+
+  function mountMenu(): void {
+    if (!renderer) return;
+    menuScene = createMenuScene(renderer, spriteImg);
+    menuScene.setMotionEnabled(settings.motion);
+    menuScene.setBloomEnabled(settings.bloom);
+  }
+
+  function enterMission(): void {
+    if (!renderer || inMission) return;
+    inMission = true;
+    if (menuScene) {
+      menuScene.dispose();
+      menuScene = null;
+    }
+    app.classList.add('is-mission');
+    mission = createMissionOne({
+      renderer,
+      canvas,
+      motionEnabled: settings.motion,
+      onExit: exitMission,
+    });
+    // We are inside the launch gesture — ask for pointer lock now.
+    mission.requestStart();
+  }
+
+  function exitMission(): void {
+    if (!inMission) return;
+    inMission = false;
+    if (mission) {
+      mission.dispose();
+      mission = null;
+    }
+    app.classList.remove('is-mission');
+    mountMenu();
+    document.querySelector<HTMLButtonElement>('.menu-item[data-action="deploy"]')?.focus({ preventScroll: true });
+  }
+
   try {
-    scene = createMenuScene(canvas, spriteImg);
-    scene.setMotionEnabled(settings.motion);
-    scene.setBloomEnabled(settings.bloom);
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    mountMenu();
   } catch (err) {
     console.error('WebGL unavailable — running the menu in 2D fallback.', err);
     app.classList.add('no-webgl');
@@ -50,9 +97,10 @@ async function boot(): Promise<void> {
   window.addEventListener(
     'pointermove',
     (e) => {
+      if (inMission) return;
       const x = (e.clientX / window.innerWidth) * 2 - 1;
       const y = (e.clientY / window.innerHeight) * 2 - 1;
-      scene?.setPointer(x, y);
+      menuScene?.setPointer(x, y);
     },
     { passive: true },
   );
@@ -60,12 +108,14 @@ async function boot(): Promise<void> {
   initUi({
     audio,
     getSettings: () => settings,
+    onLaunch: enterMission,
+    isMissionActive: () => inMission,
     onSettingChange: (key, value) => {
       settings[key] = value;
       saveSettings(settings);
       applyCssSettings(app, settings);
-      if (key === 'motion') scene?.setMotionEnabled(value);
-      if (key === 'bloom') scene?.setBloomEnabled(value);
+      if (key === 'motion') menuScene?.setMotionEnabled(value);
+      if (key === 'bloom') menuScene?.setBloomEnabled(value);
       if (key === 'sound') audio.setEnabled(value);
     },
   });
