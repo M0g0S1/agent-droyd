@@ -246,7 +246,8 @@ export function initUi(opts: UiOptions): void {
       <div class="credits-foot">
         Score — “The Weight of Air – Katabasis I” by Scott Buckley (scottbuckley.com.au), CC BY 4.0<br />
         Sound effects — Kenney RPG, Impact &amp; Interface Sounds, CC0 · OpenGameArt Gunshot Sounds (Tabasco) &amp; Gun Reload Sounds (SpringySpringo), CC0<br />
-        Build v0.7.0 — main menu + Operation 01 test range
+        3D models — Quaternius (Assault Rifle, Torch), Pichuliru (Kabar, Ammo Can), CC0 · Falibu (Target Dummy), CC BY 3.0 — via Poly Pizza<br />
+        Build v0.8.0 — main menu + Operation 01 test range
       </div>
     `;
   }

@@ -85,7 +85,7 @@ Deep in the bunker under the Kremlin. Multi-phase Robot Stalin boss fight — re
 - **SFX** — Kenney packs (CC0): menu hover/select/back/deny; mission concrete footsteps (5 variants), jump, land. All gated by SOUND toggle.
 - **Mission look** — grounded, sun-bleached concrete, PCF shadows, FogExp2, film weave disabled in mission.
 
-## Production state — v0.7.0 (current)
+## Production state — v0.8.0 (current)
 
 Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M0g0S1/agent-droyd`, `main` auto-deploys):
 
@@ -101,6 +101,14 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - **Training dummy** at (1.2, 6.4): 120 HP, torso + head bullseyes, hit flash, floating damage numbers, in-world health bar, knockdown, 3 s respawn. Bullet holes mark walls/crates. Hitmarker on confirmed hits (red on kill).
 - **Still not built:** enemy sprites, NPCs, more weapons, visor [V], campaign mission scripting, hub.
 
+### v0.8.0 additions — sourced models, ammo boxes, HUD/prompt cleanup
+- **Sourced GLB models** (Poly Pizza; `public/models/`, loaded once at boot in `src/game/models.ts`, normalized to real-world scale & orientation, cloned materials per instance, geometry kept shared across missions): M4A1 = Quaternius "Assault Rifle" (CC0), OKC-3S = Pichuliru "Kabar" (CC0), flashlight = Quaternius "Torch" (CC0), dummy = Falibu "Target Dummy v1.0 - Life Sized" (CC BY 3.0), ammo box = Pichuliru "Ammo Can" (CC0). Procedural item/dummy builders removed.
+- **Flashlight now held in the right hand** (was left). Torch beam origin moved ahead of the viewmodel so the beam no longer blows out the flashlight model.
+- **No control prompts while holding an item** — HUD prompt only appears for pickups (and ammo boxes).
+- **Ammo boxes** — 4 cans around the yard (spawn step, left crates, right yard, back-yard corridor). `F` adds +60 reserve (cap 120), consumes the box, shows `Ammo Full` when reserve is full (F then throws the held item if any).
+- Dummy zones: head target = meshes centred above 1.66 m; everything else is body.
+- Pickup look range 3.7 m ray / 0.33 m proxy sphere (fixes 3.6 m reach for the normalized-scale pickups).
+
 ### Next up (not yet started)
 - Enemies as 2D sprite billboards (health, hit reactions, AI) using the dummy/health plumbing.
 - M1 WAKE UP, DROYD: lab-table wake, Bill + Trump brief, tutorial beats → unlocks hub.
@@ -111,7 +119,8 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 
 - **Project path:** `/Users/jaxon/Documents/Projects/Games/Agent Droyd` (space in path — pass `workdir` explicitly).
 - **Stack:** three.js 0.188 + Vite + TypeScript (`strict`, `noUnusedLocals`, `noUnusedParameters`). `npm run build` = `tsc --noEmit && vite build`. Push to `main` deploys Pages via `.github/workflows/deploy.yml`.
-- **Renderer:** one shared `THREE.WebGLRenderer` on `#scene`; `createMenuScene(renderer, sprite)` and `createMissionOne({ renderer, canvas, audio, onExit, motionEnabled })` swap scenes in place. Menu `dispose()` never disposes the renderer.
+- **Renderer:** one shared `THREE.WebGLRenderer` on `#scene`; `createMenuScene(renderer, sprite)` and `createMissionOne({ renderer, canvas, audio, models, onExit, motionEnabled })` swap scenes in place. Menu `dispose()` never disposes the renderer.
+- **Models:** `loadGameModels()` runs at boot alongside the sprite preload; normalized templates live for the app lifetime; per-instance materials are cloned, geometries shared (`geometry.userData.shared` skipped by mission/pickup disposal).
 - **Audio:** single `MenuAudio` class (`src/menu/audio.ts`) plays menu + mission cues from decoded buffers, plus the looping HTML audio score; `setInMission(on)` fades/pauses/restores it. New SFX: 48 kHz stereo 160 kbps MP3.
 - **Sprite preload:** Droyd sprite fetched + `img.decode()`d behind the boot card; `<link rel="preload">` in `index.html`.
 - **Menu UI** — nav keys `← →` / `A D` in main menu; `↑ ↓` in panels; `Esc` closes. Settings persisted in `localStorage` under `droyd.menu.settings.v2` (grain, wear, drift, bloom, sound).
@@ -125,4 +134,5 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - v0.6.2 — crouch moved to Ctrl; lean changed from hold to toggle; sprinting while crouched stands you up (fresh sprint input required; holding Shift+W from before a crouch doesn't pop you up); jump also uncrouches.
 - v0.6.3 — removed bottom controls HUD; mission title tag slides off left after 5 s and disappears (returns on re-entry). Control list lives on the pause veil only.
 - v0.7.0 — health bar (regen) + 3-slot item/inventory system, F pickup/throw priority, physics throws, M4A1 (fire/ADS/reload), OKC-3S knife (slash), flashlight (beam/toggle), training dummy + damage numbers/hitmarker/health bar. New weapon SFX (OpenGameArt CC0 + Kenney layers).
+- v0.8.0 — replaced procedural item + dummy meshes with sourced Poly Pizza GLBs (CC0 + one CC BY 3.0 dummy), flashlight moved to right hand, control hints removed from HUD prompt while holding items, 4 ammo boxes (+60 reserve, cap 120) added around the range.
 - Campaign decisions locked in chat: 5 missions with an ending; M4 = Red Wave port city / Kirk's broadcast & CONVINCED meter; M4 ends on Stalin's broadcast; Kirk revived at hub after M3; Myron = literacy enforcement; M5 = Robot Stalin multi-phase boss under the Kremlin.

@@ -7,19 +7,23 @@ import * as THREE from 'three';
 import type { MenuAudio } from '../menu/audio';
 import { TrainingDummy, type DummyZone } from './dummy';
 import {
+  AMMO_BOX_ROUNDS,
+  AMMO_DEF,
   GUN,
   ITEM_DEFS,
   Inventory,
   KNIFE,
-  WORLD_SCALE,
+  buildAmmoMesh,
   buildItemMesh,
   type ItemId,
+  type PickupId,
 } from './items';
+import { disposeInstance, type GameModels } from './models';
 import { Player, PLAYER, type Collider, type MoveInput } from './movement';
 import { Viewmodel } from './viewmodel';
 
 interface WorldPickup {
-  id: ItemId;
+  id: PickupId;
   group: THREE.Group;
   /** Resting: ground contact point. Flying: item centre. */
   pos: THREE.Vector3;
@@ -36,6 +40,7 @@ export interface MissionOneOptions {
   renderer: THREE.WebGLRenderer;
   canvas: HTMLCanvasElement;
   audio: MenuAudio;
+  models: GameModels;
   onExit: () => void;
   motionEnabled?: boolean;
 }
@@ -240,7 +245,7 @@ const VEIL_COPY = {
 } as const;
 
 export function createMissionOne(opts: MissionOneOptions): MissionHandle {
-  const { renderer, canvas, audio, onExit } = opts;
+  const { renderer, canvas, audio, onExit, models } = opts;
   const ac = new AbortController();
   const { signal } = ac;
   let destroyed = false;
@@ -398,19 +403,20 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
 
   /* --- dummy, pickups, viewmodel, flashlight ------------------------------ */
   scene.add(camera);
-  const dummy = new TrainingDummy(scene, colliders, textures, 1.2, 6.4);
+  const dummy = new TrainingDummy(scene, colliders, models.dummy, textures, 1.2, 6.4);
   const shootables: THREE.Object3D[] = [...shootTargets, ...dummy.targets];
 
   const inventory = new Inventory();
-  const viewmodel = new Viewmodel(camera, textures);
+  const viewmodel = new Viewmodel(camera, textures, models);
   const pickups: WorldPickup[] = [];
   const pickupRoots: THREE.Object3D[] = [];
 
   // wrist-mounted flashlight beam (on only while the flashlight is equipped + switched on)
-  const torch = new THREE.SpotLight(0xfff0cf, 0, 42, 0.5, 0.65, 1.45);
-  torch.position.set(0.12, -0.08, 0.05);
+  // origin sits just ahead of the viewmodel so the beam never blows out the torch itself
+  const torch = new THREE.SpotLight(0xfff0cf, 0, 44, 0.52, 0.65, 1.45);
+  torch.position.set(0.14, -0.06, -0.85);
   const torchTarget = new THREE.Object3D();
-  torchTarget.position.set(0.02, -0.04, -2);
+  torchTarget.position.set(0.04, -0.08, -4);
   camera.add(torch);
   camera.add(torchTarget);
   torch.target = torchTarget;
@@ -645,23 +651,23 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
 
   // generous invisible hit volume so small spinning items are easy to look at
   const pickupProxyMat = new THREE.MeshBasicMaterial({ visible: false });
-  const pickupProxyGeo = new THREE.SphereGeometry(0.22, 8, 6);
+  const pickupProxyGeo = new THREE.SphereGeometry(0.33, 8, 6);
 
-  function spawnPickup(id: ItemId, x: number, y: number, z: number, flying = false, vel?: THREE.Vector3): WorldPickup {
-    const built = buildItemMesh(id);
-    built.group.scale.setScalar(WORLD_SCALE[id]);
-    built.group.traverse((o) => {
-      o.userData.pickupRoot = built.group;
+  function spawnPickup(id: PickupId, x: number, y: number, z: number, flying = false, vel?: THREE.Vector3): WorldPickup {
+    const group = id === 'ammo' ? buildAmmoMesh(models) : buildItemMesh(id, models).group;
+    group.traverse((o) => {
+      o.userData.pickupRoot = group;
       o.castShadow = true;
     });
     const proxy = new THREE.Mesh(pickupProxyGeo, pickupProxyMat);
     proxy.position.set(0, 0.02, -0.04);
     proxy.castShadow = false;
-    proxy.userData.pickupRoot = built.group;
-    built.group.add(proxy);
+    proxy.userData.pickupRoot = group;
+    proxy.userData.pickupProxy = true;
+    group.add(proxy);
     const p: WorldPickup = {
       id,
-      group: built.group,
+      group,
       pos: new THREE.Vector3(x, y, z),
       vel: vel ?? new THREE.Vector3(),
       flying,
@@ -671,23 +677,21 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
       seed: Math.random() * Math.PI * 2,
       bounced: false,
     };
-    built.group.userData.pickup = p;
-    built.group.rotation.y = p.seed;
-    scene.add(built.group);
+    group.userData.pickup = p;
+    group.rotation.y = p.seed;
+    scene.add(group);
     pickups.push(p);
-    pickupRoots.push(built.group);
+    pickupRoots.push(group);
     return p;
   }
 
   function removePickup(p: WorldPickup): void {
     scene.remove(p.group);
-    p.group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
-      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-      else if (mat) mat.dispose();
-    });
+    // drop the shared invisible look-volume before releasing instance materials
+    for (const c of [...p.group.children]) {
+      if (c.userData.pickupProxy) p.group.remove(c);
+    }
+    disposeInstance(p.group);
     const i = pickups.indexOf(p);
     if (i >= 0) pickups.splice(i, 1);
     const j = pickupRoots.indexOf(p.group);
@@ -697,7 +701,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   function findLookedPickup(): WorldPickup | null {
     if (destroyed) return null;
     raycaster.setFromCamera(rayNdc.set(0, 0), camera);
-    raycaster.far = 3.4;
+    raycaster.far = 3.7;
     const hits = raycaster.intersectObjects(pickupRoots, true);
     raycaster.far = Infinity;
     for (const h of hits) {
@@ -710,8 +714,16 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
 
   function onInteract(): void {
     const looked = findLookedPickup();
-    if (looked) {
-      const id = looked.id;
+    if (looked && looked.id === 'ammo') {
+      // ammo boxes only register when the reserve isn't already full
+      if (gunState.reserve < GUN.reserveMax) {
+        gunState.reserve = Math.min(GUN.reserveMax, gunState.reserve + AMMO_BOX_ROUNDS);
+        removePickup(looked);
+        audio.pickup();
+        return;
+      }
+    } else if (looked) {
+      const id = looked.id as ItemId; // 'ammo' handled above
       const gx = looked.pos.x;
       const gy = looked.pos.y;
       const gz = looked.pos.z;
@@ -999,18 +1011,22 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
     crosshairEl.classList.toggle('is-ads', active === 'm4a1' && player.aim > 0.55);
     crosshairEl.classList.toggle('is-melee', active === 'okc3s');
 
+    // Interaction prompt only — no control hints while holding an item.
     let text = '';
     if (locked) {
       const looked = findLookedPickup();
       if (looked) {
-        const def = ITEM_DEFS[looked.id];
-        text = inventory.full ? `F  ·  Swap for ${def.name}` : `F  ·  Pick up ${def.name}`;
-      } else if (active === 'm4a1') {
-        text = gunState.reloading > 0 ? '' : 'LMB Fire  ·  RMB Aim  ·  R Reload  ·  F Throw';
-      } else if (active === 'okc3s') {
-        text = 'LMB Slash  ·  F Throw';
-      } else if (active === 'flashlight') {
-        text = `LMB Light ${lightOn ? 'Off' : 'On'}  ·  F Throw`;
+        if (looked.id === 'ammo') {
+          const full = gunState.reserve >= GUN.reserveMax;
+          text = full
+            ? inventory.active
+              ? 'Ammo Full  ·  F Throw'
+              : 'Ammo Full'
+            : `F  ·  Take ${AMMO_DEF.name} (+${AMMO_BOX_ROUNDS})`;
+        } else {
+          const def = ITEM_DEFS[looked.id];
+          text = inventory.full ? `F  ·  Swap for ${def.name}` : `F  ·  Pick up ${def.name}`;
+        }
       }
     }
     if (text !== promptSig) {
@@ -1024,6 +1040,12 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
   spawnPickup('m4a1', -1.7, 0, 14.3);
   spawnPickup('okc3s', 1.7, 0, 14.0);
   spawnPickup('flashlight', 0.0, 0, 12.6);
+
+  // ammo boxes around the yard — F tops up the rifle reserve (+60, capped at 120)
+  spawnPickup('ammo', 2.8, 0.25, 15.5); // on the low step by spawn
+  spawnPickup('ammo', -8.0, 0, 13.5); // in front of the left crate stack
+  spawnPickup('ammo', 14.8, 0, 12.8); // right yard, by the east wall
+  spawnPickup('ammo', 0.2, 0, -7.0); // down the corridor in the back yard
 
   /* --- loop ---------------------------------------------------------------- */
   let last = 0;
@@ -1120,6 +1142,7 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
         flying: p.flying,
       })),
       viewmodel: viewmodel.debugState(),
+      looked: findLookedPickup()?.id ?? null,
       prompt: promptEl.textContent ?? '',
     }),
     damagePlayer: (n: number) => player.damage(n),
@@ -1139,7 +1162,8 @@ export function createMissionOne(opts: MissionOneOptions): MissionHandle {
 
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
+        // model-template geometry is shared across missions and stays loaded
+        if (mesh.geometry && !mesh.geometry.userData.shared) mesh.geometry.dispose();
         const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
         if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
         else if (mat) mat.dispose();

@@ -1,8 +1,11 @@
 // language: TypeScript, file: src/game/dummy.ts
-// Training dummy for the test range: bullseye torso + head targets, hit flash,
-// floating damage numbers, in-world health bar, knockdown and auto-respawn.
+// Training dummy for the test range: sourced target-dummy model (bullseye torso +
+// head on a stand, Falibu CC BY 3.0 via Poly Pizza), hit flash, floating damage
+// numbers, in-world health bar, knockdown and auto-respawn. Zones are assigned
+// from each mesh's local height (head target sits above 1.66 m).
 
 import * as THREE from 'three';
+import { instantiateModel } from './models';
 import type { Collider } from './movement';
 
 export type DummyZone = 'head' | 'body';
@@ -16,73 +19,7 @@ export interface DummyHitResult {
 const MAX_HP = 120;
 const RESPAWN_TIME = 3.0;
 const POOL_SIZE = 6;
-
-function makeTargetTexture(textures: THREE.Texture[], w: number, h: number, seed: string): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = w;
-  cv.height = h;
-  const ctx = cv.getContext('2d')!;
-  ctx.fillStyle = '#b3a583';
-  ctx.fillRect(0, 0, w, h);
-  // burlap noise
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (Math.random() - 0.5) * 30;
-    d[i] += n;
-    d[i + 1] += n;
-    d[i + 2] += n;
-  }
-  ctx.putImageData(img, 0, 0);
-  // weave lines
-  ctx.strokeStyle = 'rgba(60,50,34,0.12)';
-  ctx.lineWidth = 1;
-  for (let y = 8; y < h; y += 9) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-  // rings
-  const cx = w / 2;
-  const cy = h * 0.48;
-  const r = Math.min(w, h) * 0.38;
-  const ring = (rad: number, color: string): void => {
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-  };
-  ring(r, '#2a2723');
-  ring(r * 0.86, '#d8cdb2');
-  ring(r * 0.7, '#a83a2c');
-  ring(r * 0.54, '#d8cdb2');
-  ring(r * 0.38, '#2a2723');
-  ring(r * 0.2, '#d8cdb2');
-  ring(r * 0.09, '#a83a2c');
-  // stencil id
-  ctx.fillStyle = 'rgba(42,39,35,0.78)';
-  ctx.font = `700 ${Math.round(w * 0.1)}px "Arial Narrow", Arial, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText(seed, cx, h - Math.round(h * 0.05));
-  // worn scuffs
-  ctx.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < w * 0.6; i++) {
-    const x = Math.random() * w;
-    const y = Math.random() * h;
-    const rr = 0.4 + Math.random() * 1.6;
-    ctx.fillStyle = `rgba(0,0,0,${0.15 + Math.random() * 0.4})`;
-    ctx.beginPath();
-    ctx.arc(x, y, rr, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalCompositeOperation = 'source-over';
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  textures.push(tex);
-  return tex;
-}
+const HEAD_ZONE_Y = 1.66;
 
 interface DamageNumber {
   sprite: THREE.Sprite;
@@ -114,68 +51,41 @@ export class TrainingDummy {
   private deadT = 0;
   private tilt = 0;
 
-  constructor(scene: THREE.Scene, colliders: Collider[], textures: THREE.Texture[], x: number, z: number) {
+  constructor(scene: THREE.Scene, colliders: Collider[], template: THREE.Group, textures: THREE.Texture[], x: number, z: number) {
     this.position.set(x, 0, z);
     this.group.position.copy(this.position);
     scene.add(this.group);
 
-    const torsoTex = makeTargetTexture(textures, 256, 384, 'D-01');
-    const headTex = makeTargetTexture(textures, 128, 128, 'D-01');
+    // model — faces +Z, base on y = 0, 2.1 m tall
+    const model = instantiateModel(template);
+    this.group.add(model);
+    this.group.updateMatrixWorld(true);
 
-    const matFrame = new THREE.MeshStandardMaterial({ color: 0x6b5a43, roughness: 0.9, metalness: 0.02 });
-    const matBase = new THREE.MeshStandardMaterial({ color: 0x3c4046, roughness: 0.6, metalness: 0.45 });
-    const matBurlap = new THREE.MeshStandardMaterial({ color: 0xa2937a, roughness: 0.92, metalness: 0.0 });
-    const torsoMat = new THREE.MeshStandardMaterial({ map: torsoTex, roughness: 0.9, metalness: 0.0 });
-    const headMat = new THREE.MeshStandardMaterial({ map: headTex, roughness: 0.9, metalness: 0.0 });
-    this.flashMats.push(torsoMat, headMat);
-
-    const add = (
-      geo: THREE.BufferGeometry,
-      mat: THREE.Material | THREE.Material[],
-      px: number,
-      py: number,
-      pz: number,
-    ): THREE.Mesh => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(px, py, pz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.group.add(m);
-      return m;
-    };
-
-    // steel foot + post
-    add(new THREE.BoxGeometry(0.8, 0.1, 0.66), matBase, 0, 0.05, -0.04);
-    add(new THREE.BoxGeometry(0.11, 1.2, 0.09), matFrame, 0, 0.68, -0.13);
-    // shoulders
-    add(new THREE.BoxGeometry(0.94, 0.09, 0.1), matFrame, 0, 1.52, -0.1);
-    // arms
-    add(new THREE.BoxGeometry(0.12, 0.4, 0.12), matBurlap, 0.45, 1.26, -0.02);
-    add(new THREE.BoxGeometry(0.12, 0.4, 0.12), matBurlap, -0.45, 1.26, -0.02);
-
-    // torso — front (+Z) is the bullseye
-    const side = matBurlap;
-    const torsoMats = [side, side, side, side, torsoMat, side];
-    const torso = add(new THREE.BoxGeometry(0.62, 0.95, 0.16), torsoMats, 0, 1.2, 0);
-    torso.userData.dummyZone = 'body';
-    torso.userData.dummy = this;
-    this.targets.push(torso);
-
-    // head — front (+Z) is the bullseye
-    const headMats = [side, side, side, side, headMat, side];
-    const head = add(new THREE.BoxGeometry(0.3, 0.34, 0.17), headMats, 0, 1.83, 0);
-    head.userData.dummyZone = 'head';
-    head.userData.dummy = this;
-    this.targets.push(head);
-
-    // backplate so bullets don't pass through from behind
-    const back = add(new THREE.BoxGeometry(0.62, 1.32, 0.06), matFrame, 0, 1.5, -0.12);
-    back.userData.dummyZone = 'body';
-    back.userData.dummy = this;
-    this.targets.push(back);
+    const seenMats = new Set<THREE.Material>();
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+    model.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      box.setFromObject(mesh).getCenter(center);
+      const zone: DummyZone = center.y > HEAD_ZONE_Y ? 'head' : 'body';
+      mesh.userData.dummyZone = zone;
+      mesh.userData.dummy = this;
+      this.targets.push(mesh);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (seenMats.has(m)) continue;
+        seenMats.add(m);
+        if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          this.flashMats.push(m as THREE.MeshStandardMaterial);
+        }
+      }
+    });
 
     // block walking through the dummy
-    colliders.push({ minX: x - 0.42, maxX: x + 0.42, minZ: z - 0.34, maxZ: z + 0.34, minY: 0, maxY: 2.02 });
+    colliders.push({ minX: x - 0.42, maxX: x + 0.42, minZ: z - 0.3, maxZ: z + 0.3, minY: 0, maxY: 2.1 });
 
     // in-world health bar sprite
     this.barCanvas = document.createElement('canvas');
@@ -187,7 +97,7 @@ export class TrainingDummy {
     textures.push(this.barTex);
     const barMat = new THREE.SpriteMaterial({ map: this.barTex, transparent: true, depthTest: false, depthWrite: false });
     const bar = new THREE.Sprite(barMat);
-    bar.position.set(0, 2.44, 0);
+    bar.position.set(0, 2.4, 0);
     bar.scale.set(0.96, 0.165, 1);
     bar.renderOrder = 15;
     this.group.add(bar);
@@ -289,7 +199,7 @@ export class TrainingDummy {
     // local coords inside the dummy group
     const lx = point ? point.x - this.position.x : (Math.random() - 0.5) * 0.3;
     const ly = point ? point.y : 1.5;
-    const lz = point ? point.z - this.position.z + 0.12 : 0.12;
+    const lz = point ? point.z - this.position.z + 0.12 : 0.2;
     n.sprite.position.set(lx + (Math.random() - 0.5) * 0.16, ly + 0.12, lz + 0.1);
     n.sprite.scale.set(0.72, 0.36, 1);
     n.mat.opacity = 1;

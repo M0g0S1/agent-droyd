@@ -1,30 +1,31 @@
 // language: TypeScript, file: src/game/viewmodel.ts
 // First-person viewmodels parented to the camera: equip raise, ADS, recoil kick,
-// muzzle flash, reload dip, knife swing, flashlight lens state.
+// muzzle flash, reload dip, knife swing, flashlight lens state. All three items
+// are held in the right hand from sourced GLB models (see models.ts).
 
 import * as THREE from 'three';
 import { KNIFE, buildItemMesh, type ItemId } from './items';
+import type { GameModels } from './models';
 
 interface Pose {
   pos: THREE.Vector3;
   rot: THREE.Euler;
 }
 
-const POSE: Record<ItemId, { rest: Pose; aim?: Pose; scale: number }> = {
+const POSE: Record<ItemId, { rest: Pose; aim?: Pose }> = {
   m4a1: {
-    rest: { pos: new THREE.Vector3(0.225, -0.2, -0.44), rot: new THREE.Euler(0.015, 0.06, 0) },
-    aim: { pos: new THREE.Vector3(0, -0.148, -0.48), rot: new THREE.Euler(0, 0, 0) },
-    scale: 0.86,
+    rest: { pos: new THREE.Vector3(0.19, -0.185, -0.66), rot: new THREE.Euler(0.02, 0.07, 0) },
+    aim: { pos: new THREE.Vector3(0, -0.16, -0.58), rot: new THREE.Euler(0, 0, 0) },
   },
   okc3s: {
-    rest: { pos: new THREE.Vector3(0.255, -0.225, -0.36), rot: new THREE.Euler(0.2, -0.5, -0.42) },
-    scale: 1.2,
+    rest: { pos: new THREE.Vector3(0.23, -0.22, -0.44), rot: new THREE.Euler(0.5, 0.8, 0.2) },
   },
   flashlight: {
-    rest: { pos: new THREE.Vector3(-0.225, -0.21, -0.4), rot: new THREE.Euler(0.02, 0.1, 0.06) },
-    scale: 1.12,
+    rest: { pos: new THREE.Vector3(0.235, -0.18, -0.44), rot: new THREE.Euler(0.02, 0.02, 0.03) },
   },
 };
+
+const MUZZLE = new THREE.Vector3(0, 0.08, -0.47);
 
 export interface ViewmodelState {
   /** True while the gun is in ADS. */
@@ -90,15 +91,14 @@ export class Viewmodel {
   private readonly flashMat: THREE.SpriteMaterial;
   private readonly flashLight: THREE.PointLight;
 
-  constructor(camera: THREE.PerspectiveCamera, textures: THREE.Texture[]) {
+  constructor(camera: THREE.PerspectiveCamera, textures: THREE.Texture[], models: GameModels) {
     this.root.name = 'viewmodel';
     camera.add(this.root);
 
     const ids: ItemId[] = ['m4a1', 'okc3s', 'flashlight'];
     for (const id of ids) {
-      const mesh = buildItemMesh(id);
+      const mesh = buildItemMesh(id, models);
       const g = mesh.group;
-      g.scale.setScalar(POSE[id].scale);
       g.visible = false;
       g.traverse((o) => {
         o.frustumCulled = false;
@@ -117,7 +117,7 @@ export class Viewmodel {
       opacity: 1,
     });
     const flash = new THREE.Sprite(flashMat);
-    flash.position.set(0, 0.052, -0.63);
+    flash.position.copy(MUZZLE);
     flash.scale.set(0.34, 0.34, 1);
     flash.visible = false;
     flash.renderOrder = 20;
@@ -176,7 +176,7 @@ export class Viewmodel {
   private applyLens(): void {
     const node = this.nodes.get('flashlight');
     if (!node?.lensMat) return;
-    node.lensMat.emissiveIntensity = this.lightOn ? 2.4 : 0.06;
+    node.lensMat.emissiveIntensity = this.lightOn ? 1.15 : 0.05;
     node.lensMat.color.setHex(this.lightOn ? 0xfff0c8 : 0x3a3831);
   }
 
@@ -203,19 +203,12 @@ export class Viewmodel {
     if (st.onGround && st.speed > 0.4) this.bobT += dt * (5 + speedNorm * 7);
     const bobAmp = (st.onGround ? 0.0025 + speedNorm * 0.0045 : 0.001) * motion;
 
-    const px = pose.rest.pos.x + Math.sin(this.bobT) * bobAmp;
-    const py = pose.rest.pos.y + Math.abs(Math.cos(this.bobT)) * bobAmp * 0.9;
-    const pz = pose.rest.pos.z;
-    const rx = pose.rest.rot.x;
-    const ry = pose.rest.rot.y;
-    const rz = pose.rest.rot.z;
-
-    let x = px;
-    let y = py;
-    let z = pz;
-    let rxx = rx;
-    let ryy = ry;
-    let rzz = rz;
+    let x = pose.rest.pos.x + Math.sin(this.bobT) * bobAmp;
+    let y = pose.rest.pos.y + Math.abs(Math.cos(this.bobT)) * bobAmp * 0.9;
+    let z = pose.rest.pos.z;
+    let rxx = pose.rest.rot.x;
+    let ryy = pose.rest.rot.y;
+    let rzz = pose.rest.rot.z;
 
     // ADS blend for the rifle
     if (pose.aim && this.aimBlend > 0) {
