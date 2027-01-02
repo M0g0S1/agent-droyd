@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu + Operation 01 test range with 3D soldier enemies** (v0.9.0).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range with 3D soldier enemies** (v0.9.1).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -46,9 +46,10 @@ The first playable space — a walled 48×48 m concrete yard on a flat plane, bu
 - **Ammo boxes** — four 5.56 ammo cans around the yard (on the spawn step, by the left crates, in the right yard near the east wall, and down the corridor in the back yard). `F` on one adds +60 rounds to the rifle reserve (capped at 120) and consumes the box; at full reserve the prompt reads `Ammo Full` and the box stays put.
 - **Training dummy** — sourced bullseye target dummy at (1.2, 6.4): 120 HP with separate head target (y > 1.66 m), headshots ×1.6, hit flash, floating damage numbers, in-world health bar, knockdown at 0 HP and auto-respawn after 3 s. Bullets leave marks on walls/crates.
 - **Hostiles (v0.9.0)** — four rigged 3D SWAT soldiers (Quaternius, CC0) patrol the yard on fixed routes: `alpha` midfield gap, `bravo` east lane, `charlie` back-yard corridor, `delta` west pocket. 100 HP, 24-round mag. States: **patrol → suspicious → combat ⇄ cover → dead → respawn**.
-  - **Senses** — vision cone + line-of-sight against world colliders: 30 m standing, **9.5 m while you crouch**, narrower cone while patrolling. Outside the cone you are invisible; standing footsteps within ~5.5 m, sprints within 11 m, rifle fire (38 m), knife work and thrown-item landings are heard and raise awareness (`?` floating marker → `!` on alert). Crouched footsteps are nearly silent (0.85 m).
+  - **Senses** — vision cone + line-of-sight against world colliders: 30 m standing, **9.5 m while you crouch**, narrow forward cone (~35°) while patrolling that widens once suspicious. Far-away figures register slower while a guard is on routine patrol. Outside the cone you are invisible; standing footsteps within ~5.5 m, sprints within 11 m, rifle fire (38 m), knife work and thrown-item landings are heard and raise awareness (`?` floating marker → `!` on alert). Crouched footsteps are nearly silent (0.85 m).
+  - **Navigation (v0.9.1)** — `src/game/nav.ts`: a 0.5 m walkability grid rasterized from the world colliders, 8-direction A* with no corner cutting, string-pulled into straight legs (`NavGrid.findPath`). Every long walk — patrol legs, investigating a noise, hunting a lost target, running to cover, peeking and returning — follows those routes around walls, crates and pillars, replans when stuck, and stops to scan (3.2 s) when a target is unreachable. Guards about-face quickly through the back of their post so their rifle never sweeps the yard behind them. Close-range combat strafing probes ahead and swings aside (±40°, ±80°) instead of grinding into obstacles.
   - **Combat** — reaction delay 0.4–0.65 s, aimed 3–5 round bursts at ~600 rpm with Gaussian spread (worse when either of you is moving), 8–11 damage per hit, tracers + muzzle flash + distance-attenuated rifle audio. They keep a fighting distance (advance beyond 18 m, back off inside 6.5 m, strafe in between) and reload when the mag is empty or low on rounds (2.35 s, backing away while reloading).
-  - **Cover** — once hurt to ≤ 44 HP they run for the nearest authored cover spot (~40 hide/peek pairs behind walls, crates and pillars) that blocks your line of sight, reload there, hide, then pop out to a peek spot to fire before returning. If you flank their hiding spot they break cover and re-engage.
+  - **Cover** — once hurt to ≤ 44 HP they run for the nearest authored cover spot (~40 hide/peek pairs behind walls, crates and pillars) that blocks your line of sight, choosing by route length around obstacles, reload there, hide, then pop out to a peek spot to fire before returning. If you flank their hiding spot they break cover and re-engage.
   - **Stealth backstab** — crouch (Ctrl) and approach from behind while they are still patrolling or merely suspicious (`dot < −0.2` from their facing): one knife slash is an instant kill. A knife hit from the front only deals 65.
   - **Death & respawn** — `Death` clip, rifle drops beside the body; 12 s later they respawn at their post at full health. Being shot alerts them to your position. Redeploy after KIA resets the whole squad.
   - Rendered by `SoldierRig` (`src/game/soldier.ts`): skeleton-safe clone per soldier, own `AnimationMixer` (Idle, Idle_Gun_Pointing, Idle_Gun_Shoot, Walk, Run, Run_Back, Run_Shoot, HitRecieve, Death…), M4A1 mounted to the animated right wrist, additive muzzle flash, emissive hit flash.
@@ -74,6 +75,7 @@ src/
     dummy.ts         training dummy: bullseye target model, zones, HP, damage numbers, health bar, respawn
     soldier.ts       SoldierRig: skeleton-safe clone, clip mixer, wrist-mounted rifle, muzzle flash, hit flash, death drop
     enemy.ts         SoldierEnemy state machine (patrol/suspicious/combat/cover/dead), sight + hearing, bursts, cover, EnemySquad, tracers
+    nav.ts           NavGrid + geometry helpers: 0.5 m walkability grid, 8-way A* (no corner cutting), string-pulled routes, LOS/ray/slab tests
     mission.ts       shared mission shell: player, inventory, weapons, viewmodel, pickups, noises, HUD, lock, KIA/redeploy, loop
     missions/
       testRange.ts   Operation 01 content: arena + colliders, environment, dummy, enemy spawns + cover slots, pickups, spawn, HUD tag

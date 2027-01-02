@@ -23,7 +23,7 @@ const ENEMY_SPAWNS: EnemySpawnDef[] = [
   // deep back yard: guards the corridor exit
   { tag: 'charlie', x: 0.2, z: -17.2, yaw: -Math.PI / 2, patrol: [[-3.6, -17.2], [3.6, -17.2]] },
   // left pocket behind the west mid wall
-  { tag: 'delta', x: -9.5, z: -6.0, yaw: Math.PI / 2, patrol: [[-12.5, -6.0], [-6.5, -6.0]] },
+  { tag: 'delta', x: -9.5, z: -6.0, yaw: -Math.PI / 2, patrol: [[-12.5, -6.0], [-6.5, -6.0]] },
 ];
 
 const COVERS: CoverPair[] = [

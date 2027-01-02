@@ -85,7 +85,7 @@ Deep in the bunker under the Kremlin. Multi-phase Robot Stalin boss fight — re
 - **SFX** — Kenney packs (CC0): menu hover/select/back/deny; mission concrete footsteps (5 variants), jump, land. All gated by SOUND toggle.
 - **Mission look** — grounded, sun-bleached concrete, PCF shadows, FogExp2, film weave disabled in mission.
 
-## Production state — v0.9.0 (current)
+## Production state — v0.9.1 (current)
 
 Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M0g0S1/agent-droyd`, `main` auto-deploys):
 
@@ -130,6 +130,15 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - **Shell additions (`src/game/mission.ts`):** `NoiseEvent`, `AttackInfo`, `Damageable.applyHit(..., info?) → { killed, ignored? }`, `MissionUpdateContext { player, noises, damagePlayer }`, `MissionDef.reset?()`, `debugApi`, `veil.kia`; noises emitted by rifle/knife/steps/jumps/lands/pickup impacts; red hit vignette + hurt cue; KIA → pointer release, "Killed in Action" veil, Redeploy respawns player + `def.reset()`; debug `down`, `hurt`, `healPlayer`, `teleportPlayer`; testRange `debugApi.damageEnemy`.
 - **Test range:** four spawns — alpha (midfield gap), bravo (east lane), charlie (back-yard corridor), delta (west pocket) — with patrol routes; 12 s respawn at post; respawns counter in debug. HUD sub `Test range · live hostiles`; ready/KIA veil copy updated.
 
+### v0.9.1 — wall-smart enemy movement (nav grid)
+- **Why:** soldiers "doing nothing" looked dumb — walking into walls, beelining at noises through the corridor wall, backing/strafing while pressed into pillars, and bravo spotting an idle player at spawn from the east lane.
+- **`src/game/nav.ts`:** shared geometry helpers (`slab`, `losBlocked`, `blockedAt`, `segmentClear`, `pathLength`) + `NavGrid(colliders, bounds)`: 0.5 m walkability grid rasterized once per mission with a 0.55 m body inflation and 0.6 m edge margin; 8-direction A* (no corner cutting) with a nearest-free-cell search; string-pulled into straight legs checked with a 0.4 m clearance radius; snaps the last waypoint to the exact target when walkable and clear.
+- **Movement in `enemy.ts`:** every long walk is route-followed (`planPath` / `followPath`, stuck > 0.9 s → replan): patrol legs (about-face 6.5 rad/s pivots swing through the back of the post), investigating a noise (walk cap 16 s, stand + scan 3.2 s, revert to patrol below 0.55 awareness and walk back), hunting the last-seen position, closing on a far player, and cover run / peek / return. Close-range combat strafing, backing away while reloading uses `steerMove`: probes the desired direction and swings ±40° / ±80° when an obstacle is in the way. Replanning is throttled (`replanT` 0.4 s after a failed plan) so A* never runs per frame.
+- **Senses tune:** patrol vision cone narrowed to 0.62 rad half-angle (0.55 crouched), suspicious 0.9, combat/cover 1.2; in patrol state only, a standing player further than 10 m registers progressively slower (×0.35 at 18.7 m+) — bravo walking his east lane no longer picks off an idle player at spawn. Hearing unchanged.
+- **Cover selection:** `tryEnterCover` now scores hide spots by actual route length (`len ≤ min(26, 2.1 × straight + 2.5)`), stores the route, and peek/return legs are planned the same way; stuck legs retry once then fall back to combat.
+- **Test range:** `delta` spawn yaw flipped to face its first waypoint (no more backwards first stride).
+- **Verified headless:** idle spawn 45 s → all four patrol, zero health loss, zero awareness spikes; corridor gunshot → all four route around walls to the source, stop ~2.25 m short, scan, revert and walk home with zero stalls; 70 s combat + cover run → zero moving-without-progress episodes, all cover phases (run/hide/peek/return) fire, no KIA; backstab / stealth / combat / regress / verify suites pass.
+
 ### Next up (not yet started)
 - M1 WAKE UP, DROYD: lab-table wake, Bill + Trump brief, tutorial beats → unlocks hub.
 - Hub BIGGALINK ONLINE (3D space, Trump desk, Bill upgrade bench, Myron corner, mission terminal).
@@ -159,4 +168,5 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - v0.8.1 — knife slash rebuilt as a keyframed windup → strike → follow-through → recover arc timed so the blade crosses screen centre at the hit moment.
 - v0.8.2 — split the monolithic mission1.ts into a generic mission shell (`mission.ts`, `createMission(opts, def)`, `Damageable` contract, `MissionContext`) and per-mission content (`missions/testRange.ts`); test range behaviour unchanged.
 - v0.9.0 — first live hostiles on the test range: 3D rigged soldiers (Quaternius SWAT, CC0) instead of 2D billboards for non-main-characters (main-cast NPCs stay sprite billboards); state-machine AI with vision cone + LOS, noise hearing, reaction-delayed burst fire, reloads, authored cover hide/peek pairs, respawn; crouch = stealth (9.5 m sight, near-silent steps) and knife-from-behind while undetected = one-shot backstab; player KIA → Redeploy resets the squad.
+- v0.9.1 — wall-smart enemy movement: new `NavGrid` A* floor navigation (`src/game/nav.ts`) drives patrol, investigation, chase and cover routes; combat strafe/back-off probes obstacles and swings aside; tighter patrol cone + slower long-range patrol noticing so the spawn is safe when idle; faster pivots through the back of the post; cover chosen by route length; delta spawn yaw fixed. No behavior changes to weapons, stealth backstab rules, cover thresholds, respawn or KIA flow.
 - Campaign decisions locked in chat: 5 missions with an ending; M4 = Red Wave port city / Kirk's broadcast & CONVINCED meter; M4 ends on Stalin's broadcast; Kirk revived at hub after M3; Myron = literacy enforcement; M5 = Robot Stalin multi-phase boss under the Kremlin.

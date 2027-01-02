@@ -5,6 +5,10 @@
 // Senses: vision cone + line-of-sight against the world colliders (crouching
 // shrinks their sight range to ~9.5 m, and out of the cone you are invisible),
 // plus hearing (rifle fire, footsteps — crouch steps are nearly silent).
+// Movement: all walking (patrol legs, investigating a noise, hunting a lost
+// target, running to cover, peeking) follows NavGrid routes around walls and
+// crates; close-range combat strafing probes ahead and turns aside instead of
+// grinding into obstacles.
 // Combat: reaction delay, aimed bursts with spread, 24-round mag with reloads,
 // strafing/range keeping, and when hurt (< 44 HP) a run to the nearest cover
 // point that blocks the player's line of sight, where they reload, hide, then
@@ -17,6 +21,7 @@ import type { MenuAudio } from '../menu/audio';
 import type { AttackInfo, Damageable, HitZone, MissionUpdateContext, NoiseEvent } from './mission';
 import type { GameModels, SoldierAssets } from './models';
 import { PLAYER, type Collider, type Player } from './movement';
+import { NavGrid, blockedAt, clamp, losBlocked, pathLength, slab } from './nav';
 import { SoldierRig, type ClipName } from './soldier';
 
 /* --------------------------------------------------------------------------
@@ -51,6 +56,7 @@ type CoverPhase = 'run' | 'hide' | 'peek' | 'return';
 interface EnemyHost {
   audio: MenuAudio;
   colliders: Collider[];
+  nav: NavGrid;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   covers: CoverPair[];
   spawnTracer(from: THREE.Vector3, to: THREE.Vector3): void;
@@ -75,14 +81,14 @@ const COVER_TRIGGER_HP = 44;
 const COVER_LOW_HP = 20;
 const RESPAWN_TIME = 12;
 const SHOT_INTERVAL = 0.1; // ~600 rpm
+const INVESTIGATE_MAX_WALK = 16; // give up reaching a far noise after this many seconds
+const INVESTIGATE_SCAN = 3.2; // look around at the noise source this long before giving up
+const COVER_DETOUR_CAP = 2.5; // metres a cover route may add beyond 2.1× the straight line
+const COVER_RUN_MAX = 26; // longest acceptable route to a cover slot
 
 /* --------------------------------------------------------------------------
-   Geometry helpers
+   Small math helpers
    -------------------------------------------------------------------------- */
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function wrapAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
@@ -94,97 +100,6 @@ function gauss(): number {
   while (u === 0) u = Math.random();
   while (v === 0) v = Math.random();
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
-
-/** Slab test: t in [0, maxT] where origin + t·d enters the AABB, or null. */
-function slab(
-  ox: number,
-  oy: number,
-  oz: number,
-  dx: number,
-  dy: number,
-  dz: number,
-  c: Collider,
-  maxT: number,
-): number | null {
-  let tmin = 0;
-  let tmax = maxT;
-  if (Math.abs(dx) < 1e-9) {
-    if (ox < c.minX || ox > c.maxX) return null;
-  } else {
-    let t1 = (c.minX - ox) / dx;
-    let t2 = (c.maxX - ox) / dx;
-    if (t1 > t2) {
-      const s = t1;
-      t1 = t2;
-      t2 = s;
-    }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return null;
-  }
-  if (Math.abs(dy) < 1e-9) {
-    if (oy < c.minY || oy > c.maxY) return null;
-  } else {
-    let t1 = (c.minY - oy) / dy;
-    let t2 = (c.maxY - oy) / dy;
-    if (t1 > t2) {
-      const s = t1;
-      t1 = t2;
-      t2 = s;
-    }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return null;
-  }
-  if (Math.abs(dz) < 1e-9) {
-    if (oz < c.minZ || oz > c.maxZ) return null;
-  } else {
-    let t1 = (c.minZ - oz) / dz;
-    let t2 = (c.maxZ - oz) / dz;
-    if (t1 > t2) {
-      const s = t1;
-      t1 = t2;
-      t2 = s;
-    }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return null;
-  }
-  return tmin;
-}
-
-/** True if any world collider blocks the segment a→b (endpoints excluded). */
-function losBlocked(
-  colliders: Collider[],
-  ax: number,
-  ay: number,
-  az: number,
-  bx: number,
-  by: number,
-  bz: number,
-): boolean {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const dz = bz - az;
-  for (const c of colliders) {
-    const t = slab(ax, ay, az, dx, dy, dz, c, 1);
-    if (t !== null && t > 0.015 && t < 0.985) return true;
-  }
-  return false;
-}
-
-/** Circle (xz) vs colliders; ignores low walkable ledges and overhead boxes. */
-function blockedAt(x: number, z: number, r: number, colliders: Collider[]): boolean {
-  for (const c of colliders) {
-    if (c.maxY <= 0.32 || c.minY > 1.2) continue;
-    const cx = clamp(x, c.minX, c.maxX);
-    const cz = clamp(z, c.minZ, c.maxZ);
-    const dx = x - cx;
-    const dz = z - cz;
-    if (dx * dx + dz * dz < r * r) return true;
-  }
-  return false;
 }
 
 /* --------------------------------------------------------------------------
@@ -220,13 +135,26 @@ export class SoldierEnemy implements Damageable {
   private waitT = 0.7;
   private scanT = 0;
   private lastWayYaw = 0;
+  private fastTurn = false;
 
   private stimX = 0;
   private stimZ = 0;
   private investigateT = 0;
+  private investScanT = 0;
+  private investArrived = false;
+  private stimDirty = false;
   private lastSeenX = 0;
   private lastSeenZ = 0;
   private lostT = 0;
+
+  /** Walk route (waypoints, current index); empty when there is nothing to follow. */
+  private path: Array<[number, number]> = [];
+  private pathIdx = 0;
+  private pathGoalX = 0;
+  private pathGoalZ = 0;
+  private pathStuckT = 0;
+  private replanT = 0;
+  private routeRetries = 0;
 
   private reactionT = 0;
   private burstLeft = 0;
@@ -249,12 +177,6 @@ export class SoldierEnemy implements Damageable {
   private hideT = 0;
   private peekT = 0;
   private flankT = 0;
-
-  private stuckT = 0;
-  private avoidT = 0;
-  private avoidX = 0;
-  private avoidZ = 0;
-  private avoidFlip = 1;
 
   private alertShowT = 0;
   private animT = 0;
@@ -396,6 +318,7 @@ export class SoldierEnemy implements Damageable {
     this.moving = false;
     this.hitStunT = 0;
     this.alertShowT = 0;
+    this.resetPath();
     this.rig.die();
     this.host.audio.drop();
   }
@@ -416,8 +339,14 @@ export class SoldierEnemy implements Damageable {
     this.wpIdx = 0;
     this.waitT = 0.7;
     this.scanT = 0;
+    this.lastWayYaw = this.homeYaw;
+    this.fastTurn = false;
     this.investigateT = 0;
+    this.investScanT = 0;
+    this.investArrived = false;
+    this.stimDirty = false;
     this.lostT = 0;
+    this.resetPath();
     this.reactionT = 0;
     this.burstLeft = 0;
     this.burstCooldown = 0;
@@ -430,8 +359,6 @@ export class SoldierEnemy implements Damageable {
     this.hideT = 0;
     this.peekT = 0;
     this.flankT = 0;
-    this.stuckT = 0;
-    this.avoidT = 0;
     this.alertShowT = 0;
     this.rig.revive();
     if (countRespawn) this.respawns++;
@@ -447,6 +374,7 @@ export class SoldierEnemy implements Damageable {
   update(dt: number, ctx: MissionUpdateContext): void {
     if (dt <= 0) return;
     this.animT += dt;
+    if (this.replanT > 0) this.replanT = Math.max(0, this.replanT - dt);
     this.group.position.set(this.pos.x, 0, this.pos.z);
     this.group.rotation.y = this.yaw;
 
@@ -479,6 +407,7 @@ export class SoldierEnemy implements Damageable {
       if (this.state !== 'combat' && this.state !== 'cover') {
         this.stimX = player.position.x;
         this.stimZ = player.position.z;
+        this.stimDirty = true;
       }
     }
 
@@ -528,8 +457,10 @@ export class SoldierEnemy implements Damageable {
     const fz = Math.cos(this.yaw);
     const cos = (dx * fx + dz * fz) / dist;
     const inFight = this.state === 'combat' || this.state === 'cover';
+    // Patrol: a narrow forward cone (~35° half) — guards on routine walk their
+    // post and do not stare across the yard. Once alerted the cone widens.
     const half =
-      inFight ? 1.2 : this.state === 'suspicious' ? 1.05 : crouched ? 0.74 : 0.98;
+      inFight ? 1.2 : this.state === 'suspicious' ? 0.9 : crouched ? 0.55 : 0.62;
     if (cos < Math.cos(half)) return false;
 
     const eyeY = player.position.y + (crouched ? PLAYER.crouchEye : PLAYER.eye);
@@ -575,6 +506,7 @@ export class SoldierEnemy implements Damageable {
         // turn toward the sound; a near gunshot is followed by the shooter's last position
         this.stimX = n.x;
         this.stimZ = n.z;
+        this.stimDirty = true;
       }
     }
   }
@@ -592,6 +524,10 @@ export class SoldierEnemy implements Damageable {
         ? clamp(0.95 - dist * 0.06, 0.2, 0.95)
         : clamp(2.3 - dist * 0.05, 0.6, 2.3);
       if (this.state === 'suspicious') rate *= 1.4;
+      else if (this.state === 'patrol' && !crouched && dist > 10) {
+        // routine patrol: someone far down the yard registers slower than right in front
+        rate *= clamp(1 - (dist - 10) * 0.075, 0.35, 1);
+      }
       this.awareness = Math.min(1, this.awareness + dt * rate);
     } else if (this.state === 'suspicious') {
       this.awareness = Math.max(0, this.awareness - dt * 0.1);
@@ -604,13 +540,18 @@ export class SoldierEnemy implements Damageable {
     if (this.state !== 'patrol') return;
     this.state = 'suspicious';
     this.investigateT = 0;
+    this.investScanT = 0;
+    this.investArrived = false;
     this.waitT = 0;
     this.moving = false;
+    this.planPath(this.stimX, this.stimZ);
+    this.stimDirty = false;
   }
 
   private enterCombat(): void {
     if (this.state === 'combat' || this.state === 'cover') return;
     this.state = 'combat';
+    this.resetPath();
     this.awareness = 1;
     this.reactionT = 0.4 + Math.random() * 0.25;
     this.burstLeft = 0;
@@ -649,43 +590,110 @@ export class SoldierEnemy implements Damageable {
     return false;
   }
 
-  private moveToward(tx: number, tz: number, speed: number, dt: number): { arrived: boolean; moved: boolean } {
-    const colliders = this.host.colliders;
-    const dx = tx - this.pos.x;
-    const dz = tz - this.pos.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 0.22) {
-      this.stuckT = 0;
-      return { arrived: true, moved: false };
+  private resetPath(): void {
+    this.path = [];
+    this.pathIdx = 0;
+    this.pathStuckT = 0;
+    this.replanT = 0;
+  }
+
+  /** Compute a walkable route to (tx, tz) and store it. False when unreachable. */
+  private planPath(tx: number, tz: number): boolean {
+    this.pathGoalX = tx;
+    this.pathGoalZ = tz;
+    this.pathStuckT = 0;
+    const res = this.host.nav.findPath(this.pos.x, this.pos.z, tx, tz);
+    if (!res) {
+      this.path = [];
+      this.pathIdx = 0;
+      return false;
     }
-    let ux = dx / dist;
-    let uz = dz / dist;
-    if (this.avoidT > 0) {
-      this.avoidT -= dt;
-      ux = ux * 0.3 + this.avoidX * 0.95;
-      uz = uz * 0.3 + this.avoidZ * 0.95;
-      const l = Math.hypot(ux, uz) || 1;
-      ux /= l;
-      uz /= l;
+    this.path = res;
+    this.pathIdx = 0;
+    return true;
+  }
+
+  /**
+   * Make sure a route toward (tx, tz) exists: keep the current one while the
+   * goal has not drifted more than `drift` metres, otherwise plan afresh.
+   * Failed plans wait 0.4 s before trying again.
+   */
+  private ensurePath(tx: number, tz: number, drift = 2.0): boolean {
+    if (this.path.length > 0 && Math.hypot(this.pathGoalX - tx, this.pathGoalZ - tz) <= drift) {
+      return true;
     }
+    if (this.replanT > 0) return false;
+    const ok = this.planPath(tx, tz);
+    if (!ok) this.replanT = 0.4;
+    return ok;
+  }
+
+  /**
+   * Advance along the stored route. `arrived` when the final waypoint is
+   * reached, `stuck` when progress stalls for ~0.9 s, `tx/tz` is the waypoint
+   * currently being walked toward.
+   */
+  private followPath(
+    speed: number,
+    dt: number,
+  ): { arrived: boolean; moved: boolean; stuck: boolean; tx: number; tz: number } {
+    while (this.pathIdx < this.path.length) {
+      const wp = this.path[this.pathIdx];
+      const last = this.pathIdx === this.path.length - 1;
+      const reach = last ? 0.22 : 0.3;
+      if (Math.hypot(wp[0] - this.pos.x, wp[1] - this.pos.z) > reach) break;
+      if (last) {
+        this.pathIdx++;
+        this.pathStuckT = 0;
+        return { arrived: true, moved: false, stuck: false, tx: wp[0], tz: wp[1] };
+      }
+      this.pathIdx++;
+      this.pathStuckT = 0;
+    }
+    if (this.pathIdx >= this.path.length) {
+      return { arrived: true, moved: false, stuck: false, tx: this.pathGoalX, tz: this.pathGoalZ };
+    }
+    const wp = this.path[this.pathIdx];
+    const dx = wp[0] - this.pos.x;
+    const dz = wp[1] - this.pos.z;
+    const dist = Math.hypot(dx, dz) || 0.001;
     const step = Math.min(speed * dt, dist);
     const ox = this.pos.x;
     const oz = this.pos.z;
-    this.tryMove(ux * step, uz * step, colliders);
+    this.tryMove((dx / dist) * step, (dz / dist) * step, this.host.colliders);
     const actual = Math.hypot(this.pos.x - ox, this.pos.z - oz);
-    if (actual < step * 0.3) {
-      this.stuckT += dt;
-      if (this.stuckT > 0.5 && this.avoidT <= 0) {
-        this.avoidFlip = -this.avoidFlip;
-        this.avoidX = -uz * this.avoidFlip;
-        this.avoidZ = ux * this.avoidFlip;
-        this.avoidT = 0.65;
-        this.stuckT = 0.1;
-      }
-    } else if (this.stuckT > 0) {
-      this.stuckT = Math.max(0, this.stuckT - dt * 2);
+    if (actual < step * 0.3) this.pathStuckT += dt;
+    else this.pathStuckT = Math.max(0, this.pathStuckT - dt * 2);
+    return { arrived: false, moved: actual > 0.003, stuck: this.pathStuckT > 0.9, tx: wp[0], tz: wp[1] };
+  }
+
+  /**
+   * Short-range steering (combat strafing / backing away): probe the desired
+   * direction first and swing aside (±40°, ±80°) when an obstacle is in the
+   * way, so a soldier never grinds into a wall or pillar.
+   */
+  private steerMove(ux: number, uz: number, speed: number, dt: number): boolean {
+    const len = Math.hypot(ux, uz) || 1;
+    ux /= len;
+    uz /= len;
+    const nav = this.host.nav;
+    const colliders = this.host.colliders;
+    const step = Math.min(speed * dt, 0.9);
+    const probe = Math.max(step + 0.08, 0.45);
+    const angles = [0, 0.7, -0.7, 1.35, -1.35];
+    for (const a of angles) {
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const vx = ux * c - uz * s;
+      const vz = ux * s + uz * c;
+      const reach = a === 0 ? probe : probe + 0.5;
+      if (!nav.clearWalk(this.pos.x, this.pos.z, this.pos.x + vx * reach, this.pos.z + vz * reach, 0.33)) continue;
+      const ox = this.pos.x;
+      const oz = this.pos.z;
+      this.tryMove(vx * step, vz * step, colliders);
+      if (Math.hypot(this.pos.x - ox, this.pos.z - oz) > step * 0.3) return true;
     }
-    return { arrived: false, moved: actual > 0.003 };
+    return false;
   }
 
   private turnToward(targetYaw: number, dt: number, rate: number): void {
@@ -699,13 +707,21 @@ export class SoldierEnemy implements Damageable {
    *  sweeps his rifle across the yard behind his post. */
   private turnPatrolToward(targetYaw: number, dt: number, rate: number): void {
     let d = wrapAngle(targetYaw - this.yaw);
-    if (Math.abs(d) > 2.4 && Math.abs(this.yaw) < 2.2) {
-      const north = this.yaw >= 0 ? Math.PI : -Math.PI;
-      d = wrapAngle(north - this.yaw);
+    if (Math.abs(d) > 2.2) {
+      this.fastTurn = true;
+      if (Math.abs(d) > 2.4 && Math.abs(this.yaw) < 2.2) {
+        const north = this.yaw >= 0 ? Math.PI : -Math.PI;
+        d = wrapAngle(north - this.yaw);
+      }
     }
-    const step = rate * dt;
-    if (Math.abs(d) <= step) this.yaw = wrapAngle(this.yaw + d);
-    else this.yaw = wrapAngle(this.yaw + Math.sign(d) * step);
+    // about-faces are a quick, crisp pivot — the rifle only crosses the post for a beat
+    const step = (this.fastTurn ? Math.max(rate, 6.5) : rate) * dt;
+    if (Math.abs(d) <= step) {
+      this.yaw = wrapAngle(this.yaw + d);
+      this.fastTurn = false;
+    } else {
+      this.yaw = wrapAngle(this.yaw + Math.sign(d) * step);
+    }
   }
 
   /* --- states ------------------------------------------------------------- */
@@ -713,18 +729,33 @@ export class SoldierEnemy implements Damageable {
   private updatePatrol(dt: number): void {
     if (this.patrol.length === 0) {
       this.scanT += dt;
+      this.moving = false;
       this.turnPatrolToward(this.homeYaw + Math.sin(this.scanT * 0.55) * 0.32, dt, 1.4);
       return;
     }
     if (this.waitT > 0) {
       this.waitT -= dt;
       this.scanT += dt;
+      this.moving = false;
       this.turnPatrolToward(this.lastWayYaw + Math.sin(this.scanT * 0.9) * 0.3, dt, 1.4);
       return;
     }
     const wp = this.patrol[this.wpIdx % this.patrol.length];
-    const res = this.moveToward(wp[0], wp[1], WALK_SPEED, dt);
+    if (this.path.length === 0 || Math.hypot(this.pathGoalX - wp[0], this.pathGoalZ - wp[1]) > 0.05) {
+      if (!this.planPath(wp[0], wp[1])) {
+        // no route to the waypoint: stand a beat, then try again
+        this.moving = false;
+        this.waitT = 1.0;
+        this.scanT = 0;
+        this.lastWayYaw = this.yaw;
+        this.turnPatrolToward(this.homeYaw, dt, 1.4);
+        return;
+      }
+    }
+    const res = this.followPath(WALK_SPEED, dt);
     if (res.arrived) {
+      this.moving = false;
+      this.resetPath();
       this.wpIdx = (this.wpIdx + 1) % this.patrol.length;
       this.waitT = 0.9 + Math.random() * 1.4;
       this.scanT = 0;
@@ -733,7 +764,15 @@ export class SoldierEnemy implements Damageable {
     }
     this.moving = res.moved;
     if (res.moved) {
-      this.turnPatrolToward(Math.atan2(wp[0] - this.pos.x, wp[1] - this.pos.z), dt, 2.6);
+      this.turnPatrolToward(Math.atan2(res.tx - this.pos.x, res.tz - this.pos.z), dt, 2.6);
+    } else if (res.stuck) {
+      // nudged off the line or the route is blocked: replan from where we stand
+      if (!this.planPath(wp[0], wp[1])) {
+        this.moving = false;
+        this.waitT = 1.0;
+        this.scanT = 0;
+        this.lastWayYaw = this.yaw;
+      }
     }
   }
 
@@ -743,22 +782,63 @@ export class SoldierEnemy implements Damageable {
     const dz = this.stimZ - this.pos.z;
     const d = Math.hypot(dx, dz);
     const desired = Math.atan2(dx, dz);
-    if (d > 2.3 && this.investigateT < 6) {
-      const res = this.moveToward(this.stimX, this.stimZ, INVESTIGATE_SPEED, dt);
-      this.moving = res.moved;
-      if (res.moved) this.turnToward(Math.atan2(dx, dz), dt, 2.2);
-      else this.turnToward(desired + Math.sin(this.investigateT * 1.2) * 0.4, dt, 2.2);
-    } else {
-      this.turnToward(desired + Math.sin(this.investigateT * 1.3) * 0.4, dt, 2.4);
+
+    // A fresher stimulus (another shot, a glimpse of the player) re-routes us —
+    // only when it actually moved or we had already stopped to scan.
+    if (this.stimDirty) {
+      this.stimDirty = false;
+      const shift = Math.hypot(this.stimX - this.pathGoalX, this.stimZ - this.pathGoalZ);
+      if (this.investArrived || shift > 1.0) {
+        this.investArrived = false;
+        this.investScanT = 0;
+        this.planPath(this.stimX, this.stimZ);
+        this.replanT = 0;
+      }
     }
-    if (this.investigateT > 7.5 && this.awareness < 0.55) {
+
+    if (!this.investArrived && d <= 2.3) {
+      this.investArrived = true;
+      this.investScanT = 0;
+      this.resetPath();
+    }
+
+    if (!this.investArrived && this.investigateT < INVESTIGATE_MAX_WALK) {
+      if (this.ensurePath(this.stimX, this.stimZ, 1.6)) {
+        const res = this.followPath(INVESTIGATE_SPEED, dt);
+        this.moving = res.moved;
+        if (res.moved) {
+          this.turnToward(Math.atan2(res.tx - this.pos.x, res.tz - this.pos.z), dt, 2.2);
+        }
+        if (res.arrived) {
+          // walked the route as far as it goes: stop at the nearest reachable spot and scan
+          this.investArrived = true;
+          this.investScanT = 0;
+          this.resetPath();
+        } else if (res.stuck) {
+          if (!this.planPath(this.stimX, this.stimZ)) {
+            this.investArrived = true;
+            this.investScanT = 0;
+            this.resetPath();
+          }
+        }
+      } else {
+        this.moving = false;
+      }
+    }
+
+    if (this.investArrived || this.investigateT >= INVESTIGATE_MAX_WALK) {
+      this.moving = false;
+      this.investScanT += dt;
+      this.turnToward(desired + Math.sin(this.investScanT * 1.3) * 0.4, dt, 2.4);
+    }
+
+    if (this.investScanT > INVESTIGATE_SCAN && this.awareness < 0.55) {
       this.state = 'patrol';
       this.awareness = 0;
       this.waitT = 0.5;
       this.scanT = 0;
       this.lastWayYaw = this.yaw;
-      this.stuckT = 0;
-      this.avoidT = 0;
+      this.resetPath();
     }
   }
 
@@ -803,12 +883,17 @@ export class SoldierEnemy implements Damageable {
     const dz = p.position.z - this.pos.z;
     const dist = Math.hypot(dx, dz) || 0.001;
     const desiredYaw = Math.atan2(dx, dz);
-    this.turnToward(desiredYaw, dt, 5.0);
+    const lx = this.lastSeenX - this.pos.x;
+    const lz = this.lastSeenZ - this.pos.z;
+    const ld = Math.hypot(lx, lz);
+    // Face the player while they are in sight; otherwise face the last known spot.
+    const lookYaw = visible ? desiredYaw : ld > 0.2 ? Math.atan2(lx, lz) : this.yaw;
+    this.turnToward(lookYaw, dt, 5.0);
     const facingOk = Math.abs(wrapAngle(desiredYaw - this.yaw)) < 0.26;
 
     const eyeY = EYE_HEIGHT;
     const chestY = p.position.y + (p.crouching ? 0.72 : 1.16);
-    this.rig.setAimPitch(Math.atan2(chestY - eyeY, dist));
+    this.rig.setAimPitch(visible ? Math.atan2(chestY - eyeY, dist) : 0);
 
     if (visible) this.lostT = 0;
     else {
@@ -818,9 +903,15 @@ export class SoldierEnemy implements Damageable {
         this.stimX = this.lastSeenX;
         this.stimZ = this.lastSeenZ;
         this.investigateT = 0;
+        this.investScanT = 0;
+        this.investArrived = false;
+        this.stimDirty = false;
         this.awareness = 0.5;
         this.burstLeft = 0;
         this.coverPhase = null;
+        this.reactionT = 0;
+        this.resetPath();
+        this.planPath(this.stimX, this.stimZ);
         return;
       }
     }
@@ -844,45 +935,46 @@ export class SoldierEnemy implements Damageable {
       this.strafeT = 1.1 + Math.random() * 1.5;
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     }
-    let mx = 0;
-    let mz = 0;
-    let speed = 0;
+    let moved = false;
     if (this.reloadT > 0) {
-      mx = -dx / dist;
-      mz = -dz / dist;
-      speed = 2.15;
+      // back away while reloading; if the back is to a wall, side-step instead
+      this.resetPath();
+      moved = this.steerMove(-dx / dist, -dz / dist, 2.15, dt);
+      if (!moved) moved = this.steerMove(dz / dist, -dx / dist, 2.15, dt);
     } else if (!visible) {
-      const lx = this.lastSeenX - this.pos.x;
-      const lz = this.lastSeenZ - this.pos.z;
-      const ld = Math.hypot(lx, lz);
-      if (ld > 2.6) {
-        mx = lx / ld;
-        mz = lz / ld;
-        speed = 2.5;
+      // hunt the last place we saw the player
+      if (ld > 2.4) {
+        if (this.ensurePath(this.lastSeenX, this.lastSeenZ, 1.0)) {
+          const res = this.followPath(2.5, dt);
+          moved = res.moved;
+          if (res.arrived) this.resetPath();
+          else if (res.stuck) {
+            if (!this.planPath(this.lastSeenX, this.lastSeenZ)) this.replanT = 0.4;
+          }
+        }
+      } else {
+        this.resetPath();
       }
     } else if (dist > 18) {
-      mx = dx / dist;
-      mz = dz / dist;
-      speed = 2.6;
+      // too far to be effective: close in along a route
+      if (this.ensurePath(p.position.x, p.position.z, 2.0)) {
+        const res = this.followPath(2.6, dt);
+        moved = res.moved;
+        if (res.arrived) this.resetPath();
+        else if (res.stuck) {
+          if (!this.planPath(p.position.x, p.position.z)) this.replanT = 0.4;
+        }
+      }
     } else if (dist < 6.5) {
-      mx = -dx / dist;
-      mz = -dz / dist;
-      speed = 2.35;
+      this.resetPath();
+      moved = this.steerMove(-dx / dist, -dz / dist, 2.35, dt);
+      if (!moved) moved = this.steerMove(dz / dist, -dx / dist, 2.35, dt);
     } else {
-      mx = (-dz / dist) * this.strafeDir;
-      mz = (dx / dist) * this.strafeDir;
-      speed = 1.85;
+      this.resetPath();
+      moved = this.steerMove((-dz / dist) * this.strafeDir, (dx / dist) * this.strafeDir, 1.85, dt);
+      if (!moved) this.strafeDir = -this.strafeDir;
     }
-    if (speed > 0) {
-      const res = this.moveToward(
-        this.pos.x + mx * 4,
-        this.pos.z + mz * 4,
-        speed,
-        dt,
-      );
-      // moveToward targets a point; if it reports arrival that is only because of the 0.22 stop, fine
-      this.moving = res.moved;
-    }
+    this.moving = moved;
 
     if (this.reactionT > 0) this.reactionT -= dt;
     if (this.burstCooldown > 0) this.burstCooldown -= dt;
@@ -912,23 +1004,28 @@ export class SoldierEnemy implements Damageable {
     const colliders = this.host.colliders;
     const pEyeY = p.position.y + (p.crouching ? PLAYER.crouchEye : PLAYER.eye);
     let best: CoverPair | null = null;
-    // pass 0 wants a clear straight run; pass 1 accepts a slide around corners
-    for (let pass = 0; pass < 2 && !best; pass++) {
-      let bestD = Infinity;
-      for (const c of this.host.covers) {
-        const hx = c.hide[0];
-        const hz = c.hide[1];
-        const d = Math.hypot(hx - this.pos.x, hz - this.pos.z);
-        if (d < 0.8 || d > 17 || d >= bestD) continue;
-        if (Math.hypot(hx - p.position.x, hz - p.position.z) < 3.2) continue;
-        if (!this.spotFree(hx, hz, colliders)) continue;
-        if (!this.eyeBlockedFrom(hx, hz, p.position.x, pEyeY, p.position.z, colliders)) continue;
-        if (pass === 0 && losBlocked(colliders, this.pos.x, 1.0, this.pos.z, hx, 1.0, hz)) continue;
+    let bestPath: Array<[number, number]> | null = null;
+    let bestLen = Infinity;
+    for (const c of this.host.covers) {
+      const hx = c.hide[0];
+      const hz = c.hide[1];
+      const d = Math.hypot(hx - this.pos.x, hz - this.pos.z);
+      if (d < 0.8 || d > 17) continue;
+      if (Math.hypot(hx - p.position.x, hz - p.position.z) < 3.2) continue;
+      if (!this.spotFree(hx, hz, colliders)) continue;
+      // the hide spot must block the player's view (eye + chest), or it is no cover at all
+      if (!this.eyeBlockedFrom(hx, hz, p.position.x, pEyeY, p.position.z, colliders)) continue;
+      const path = this.host.nav.findPath(this.pos.x, this.pos.z, hx, hz);
+      if (!path) continue;
+      const len = pathLength(this.pos.x, this.pos.z, path);
+      if (len > Math.min(COVER_RUN_MAX, d * 2.1 + COVER_DETOUR_CAP)) continue;
+      if (len < bestLen) {
+        bestLen = len;
         best = c;
-        bestD = d;
+        bestPath = path;
       }
     }
-    if (!best) return false;
+    if (!best || !bestPath) return false;
     this.hideX = best.hide[0];
     this.hideZ = best.hide[1];
     this.peekX = best.peek[0];
@@ -936,10 +1033,14 @@ export class SoldierEnemy implements Damageable {
     this.state = 'cover';
     this.coverUsed = true;
     this.coverPhase = 'run';
+    this.path = bestPath;
+    this.pathIdx = 0;
+    this.pathGoalX = this.hideX;
+    this.pathGoalZ = this.hideZ;
+    this.pathStuckT = 0;
+    this.routeRetries = 0;
     this.burstLeft = 0;
     this.hitStunT = 0;
-    this.stuckT = 0;
-    this.avoidT = 0;
     this.flankT = 0;
     this.hideT = 0;
     return true;
@@ -953,8 +1054,8 @@ export class SoldierEnemy implements Damageable {
     this.burstLeft = 0;
     this.reactionT = 0.22;
     this.hitStunT = 0;
-    this.stuckT = 0;
-    this.avoidT = 0;
+    this.resetPath();
+    this.routeRetries = 0;
     this.rig.setAimPitch(0);
   }
 
@@ -969,22 +1070,25 @@ export class SoldierEnemy implements Damageable {
 
     switch (this.coverPhase) {
       case 'run': {
-        const res = this.moveToward(this.hideX, this.hideZ, COVER_RUN_SPEED, dt);
+        const res = this.followPath(COVER_RUN_SPEED, dt);
         this.moving = res.moved;
-        if (res.moved) this.turnToward(Math.atan2(this.hideX - this.pos.x, this.hideZ - this.pos.z), dt, 7);
+        if (res.moved) this.turnToward(Math.atan2(res.tx - this.pos.x, res.tz - this.pos.z), dt, 7);
         if (res.arrived) {
           this.coverPhase = 'hide';
           this.hideT = 0.75 + Math.random() * 0.6;
           this.flankT = 0;
-          this.stuckT = 0;
-          this.avoidT = 0;
           if (this.mag < MAG_SIZE) this.startReload();
-        } else if (this.stuckT > 1.6) {
-          this.exitCover();
+        } else if (res.stuck) {
+          if (this.routeRetries < 1 && this.planPath(this.hideX, this.hideZ)) {
+            this.routeRetries++;
+          } else {
+            this.exitCover();
+          }
         }
         break;
       }
       case 'hide': {
+        this.moving = false;
         this.turnToward(desiredYaw, dt, 6);
         this.rig.setAimPitch(Math.atan2(p.position.y + (p.crouching ? 0.72 : 1.16) - EYE_HEIGHT, dist));
         this.hideT -= dt;
@@ -1000,13 +1104,15 @@ export class SoldierEnemy implements Damageable {
             break;
           }
           if (this.peekX !== 0 || this.peekZ !== 0) {
+            if (!this.planPath(this.peekX, this.peekZ)) {
+              this.exitCover();
+              break;
+            }
             this.coverPhase = 'peek';
             this.peekT = 2.2 + Math.random() * 0.9;
             this.reactionT = 0.16;
             this.burstLeft = 0;
             this.burstCooldown = 0.1;
-            this.stuckT = 0;
-            this.avoidT = 0;
           } else {
             this.exitCover();
           }
@@ -1019,15 +1125,17 @@ export class SoldierEnemy implements Damageable {
         const pdx = this.peekX - this.pos.x;
         const pdz = this.peekZ - this.pos.z;
         if (Math.hypot(pdx, pdz) > 0.14) {
-          const res = this.moveToward(this.peekX, this.peekZ, PEEK_SPEED, dt);
+          const res = this.followPath(PEEK_SPEED, dt);
           this.moving = res.moved;
-          if (this.stuckT > 1.0) {
+          if (res.stuck) {
             this.coverPhase = 'return';
             this.burstLeft = 0;
-            this.stuckT = 0;
-            this.avoidT = 0;
+            const back = this.planPath(this.hideX, this.hideZ);
+            if (!back) this.exitCover();
             break;
           }
+        } else {
+          this.moving = false;
         }
         const los =
           !losBlocked(colliders, this.pos.x, EYE_HEIGHT, this.pos.z, p.position.x, pEyeY, p.position.z) ||
@@ -1056,24 +1164,25 @@ export class SoldierEnemy implements Damageable {
         if (this.peekT <= 0 || this.mag <= 0) {
           this.coverPhase = 'return';
           this.burstLeft = 0;
-          this.stuckT = 0;
-          this.avoidT = 0;
+          if (!this.planPath(this.hideX, this.hideZ)) this.exitCover();
         }
         break;
       }
       case 'return': {
-        const res = this.moveToward(this.hideX, this.hideZ, COVER_RUN_SPEED * 0.9, dt);
+        const res = this.followPath(COVER_RUN_SPEED * 0.9, dt);
         this.moving = res.moved;
-        if (res.moved) this.turnToward(Math.atan2(this.hideX - this.pos.x, this.hideZ - this.pos.z), dt, 7);
+        if (res.moved) this.turnToward(Math.atan2(res.tx - this.pos.x, res.tz - this.pos.z), dt, 7);
         if (res.arrived) {
           this.coverPhase = 'hide';
           this.hideT = 0.7 + Math.random() * 0.8 + (this.hp <= COVER_LOW_HP ? 1.1 : 0);
           this.flankT = 0;
-          this.stuckT = 0;
-          this.avoidT = 0;
           if (this.mag < MAG_SIZE) this.startReload();
-        } else if (this.stuckT > 1.6) {
-          this.exitCover();
+        } else if (res.stuck) {
+          if (this.routeRetries < 1 && this.planPath(this.hideX, this.hideZ)) {
+            this.routeRetries++;
+          } else {
+            this.exitCover();
+          }
         }
         break;
       }
@@ -1203,7 +1312,7 @@ export class SoldierEnemy implements Damageable {
           clip = this.reloadT > 0 ? 'Run_Back' : 'Run_Shoot';
           timeScale = 1.05;
         } else if (this.reloadT > 0) {
-          clip = 'Idle';
+          clip = 'Idle_Gun_Pointing';
         } else if (this.firingAnimT > 0) {
           clip = 'Idle_Gun_Shoot';
           timeScale = 1.15;
@@ -1374,6 +1483,7 @@ export class EnemySquad {
     this.host = {
       audio,
       colliders,
+      nav: new NavGrid(colliders, options.bounds),
       bounds: options.bounds,
       covers: options.covers,
       spawnTracer: (from, to) => this.tracers.spawn(from, to),
