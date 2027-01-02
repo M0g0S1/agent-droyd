@@ -315,6 +315,22 @@ export class MenuAudio {
     this.play(name, { rate: 0.96 + Math.random() * 0.06 });
   }
 
+  /** Enemy rifle shot, attenuated by distance to the listener. */
+  enemyRifle(dist: number): void {
+    const name = RIFLE_VARIANTS[Math.floor(Math.random() * RIFLE_VARIANTS.length)];
+    const k = Math.max(0.14, Math.min(1, 1 - dist / 48));
+    this.play(name, { gainMul: 0.9 * k, rate: 0.9 + Math.random() * 0.07 });
+  }
+
+  enemyReload(): void {
+    this.play('reload', { gainMul: 0.42, rate: 0.92 });
+  }
+
+  /** Enemy bullet hitting the player: dull body thud. */
+  hurt(): void {
+    this.play('impact2', { gainMul: 1.15, rate: 0.62 });
+  }
+
   dryFire(): void {
     this.play('dry');
   }

@@ -101,6 +101,90 @@ function tuneMaterials(id: ModelId, template: THREE.Group): void {
   });
 }
 
+/* --------------------------------------------------------------------------
+   Animated soldier (enemies)
+   -------------------------------------------------------------------------- */
+
+/** Normalized soldier glTF: faces +Z, base on y = 0, 1.84 m tall, origin between the feet. */
+export interface SoldierAssets {
+  template: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
+const SOLDIER_URL = 'models/soldier.glb';
+const SOLDIER_HEIGHT = 1.84;
+
+let cachedSoldier: Promise<SoldierAssets> | null = null;
+
+function soldierPlaceholder(): SoldierAssets {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.28, 1.1, 4, 8),
+    new THREE.MeshStandardMaterial({ color: 0x474f58, roughness: 0.85 }),
+  );
+  body.position.y = 1.02;
+  g.add(body);
+  return { template: g, animations: [] };
+}
+
+/** Load the rigged soldier once; instances are cloned per enemy with SkeletonUtils. */
+export function loadSoldierAssets(): Promise<SoldierAssets> {
+  if (cachedSoldier) return cachedSoldier;
+  const loader = new GLTFLoader();
+  cachedSoldier = (async () => {
+    try {
+      const gltf = await loader.loadAsync(SOLDIER_URL);
+      const raw = gltf.scene;
+      raw.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(raw);
+      const size = box.getSize(new THREE.Vector3());
+      const scale = SOLDIER_HEIGHT / Math.max(size.y, 1e-6);
+      // base on y = 0; leave x/z on the rig origin (the hips sit on it)
+      raw.position.y -= box.min.y;
+      const wrap = new THREE.Group();
+      wrap.name = 'soldier-template';
+      wrap.add(raw);
+      wrap.scale.setScalar(scale);
+      wrap.updateMatrixWorld(true);
+      wrap.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.geometry.userData.shared = true;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const m = mat as THREE.MeshStandardMaterial;
+          if (!m.isMeshStandardMaterial) continue;
+          // lift the near-black fabrics so the kit reads under the range sky
+          if (m.name === 'Swat') {
+            m.color.setHex(0x525b66);
+            m.roughness = 0.86;
+            m.metalness = 0.04;
+          } else if (m.name === 'Swat_Black') {
+            m.color.setHex(0x33322f);
+            m.roughness = 0.8;
+            m.metalness = 0.06;
+          } else if (m.name === 'Skin') {
+            m.color.setHex(0xc39c7c);
+            m.roughness = 0.82;
+            m.metalness = 0.0;
+          } else if (m.name === 'Visor') {
+            m.color.setHex(0x101418);
+            m.roughness = 0.22;
+            m.metalness = 0.35;
+          }
+        }
+      });
+      return { template: wrap, animations: gltf.animations };
+    } catch (err) {
+      console.warn('Soldier model failed to load — using placeholder.', err);
+      return soldierPlaceholder();
+    }
+  })();
+  return cachedSoldier;
+}
+
 let cached: Promise<GameModels> | null = null;
 
 /** Load + normalize every prop once. Individual failures fall back to a grey box. */

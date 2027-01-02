@@ -1,13 +1,86 @@
 // language: TypeScript, file: src/game/missions/testRange.ts
 // Operation 01 — Training Grounds. Content for the test range: environment
 // (sky, fog, sun), procedural concrete / crate / stencil textures, the walled
-// 48×48 m arena with its colliders, the training dummy at (1.2, 6.4), starting
-// pickups and the initial spawn. Everything else — player, weapons, inventory,
-// pickups, HUD, pointer lock, loop — comes from the shared mission shell.
+// 48×48 m arena with its colliders, the training dummy at (1.2, 6.4), four 3D
+// soldier enemies (patrol routes + cover spots), starting pickups and the
+// initial spawn. Everything else — player, weapons, inventory, pickups, HUD,
+// pointer lock, loop — comes from the shared mission shell.
 
 import * as THREE from 'three';
 import { TrainingDummy } from '../dummy';
-import type { MissionContext, MissionDef } from '../mission';
+import { EnemySquad, type CoverPair, type EnemySpawnDef } from '../enemy';
+import type { MissionContext, MissionDef, MissionUpdateContext } from '../mission';
+
+/* --------------------------------------------------------------------------
+   Enemy squad layout — patrol posts and authored cover slots
+   -------------------------------------------------------------------------- */
+
+const ENEMY_SPAWNS: EnemySpawnDef[] = [
+  // midfield: paces the gap between the mid walls, facing across the yard
+  { tag: 'alpha', x: -3.4, z: 2.6, yaw: Math.PI / 2, patrol: [[-3.4, 2.6], [3.4, 2.6]] },
+  // east lane: paces north–south beside the low wall, east of the crates
+  { tag: 'bravo', x: 14.6, z: 8.6, yaw: Math.PI, patrol: [[14.6, 4.2], [14.6, 8.6]] },
+  // deep back yard: guards the corridor exit
+  { tag: 'charlie', x: 0.2, z: -17.2, yaw: -Math.PI / 2, patrol: [[-3.6, -17.2], [3.6, -17.2]] },
+  // left pocket behind the west mid wall
+  { tag: 'delta', x: -9.5, z: -6.0, yaw: Math.PI / 2, patrol: [[-12.5, -6.0], [-6.5, -6.0]] },
+];
+
+const COVERS: CoverPair[] = [
+  // west mid wall (x −14..−5, z −1.3..−0.7) — both sides, both ends
+  { hide: [-12.9, -2.2], peek: [-14.95, -0.1] },
+  { hide: [-6.1, -2.2], peek: [-3.95, -0.1] },
+  { hide: [-12.9, 0.35], peek: [-14.95, -1.95] },
+  { hide: [-6.1, 0.35], peek: [-3.95, -1.95] },
+  // east mid wall (x 5..14)
+  { hide: [6.1, -2.2], peek: [3.95, -0.1] },
+  { hide: [12.9, -2.2], peek: [14.95, -0.1] },
+  { hide: [6.1, 0.35], peek: [3.95, -1.95] },
+  { hide: [12.9, 0.35], peek: [14.95, -1.95] },
+  // crate stack east (8.2, 12.25..15.4)
+  { hide: [8.2, 11.7], peek: [6.5, 14.2] },
+  { hide: [8.2, 11.7], peek: [9.9, 14.2] },
+  { hide: [8.2, 16.0], peek: [6.5, 12.6] },
+  { hide: [8.2, 16.0], peek: [9.9, 12.6] },
+  // crate stacks west (−8, 15) and (−6.25, 15)
+  { hide: [-8.0, 13.9], peek: [-9.75, 15.0] },
+  { hide: [-8.0, 13.9], peek: [-6.25, 13.5] },
+  { hide: [-8.0, 16.15], peek: [-6.25, 16.3] },
+  { hide: [-9.7, 15.0], peek: [-8.0, 13.7] },
+  // steel pillar (13, 10)
+  { hide: [13.0, 9.0], peek: [11.55, 9.2] },
+  { hide: [13.0, 11.0], peek: [11.55, 10.8] },
+  { hide: [13.0, 11.0], peek: [14.45, 10.8] },
+  { hide: [11.9, 10.0], peek: [12.1, 8.35] },
+  // steel pillar (6, −15)
+  { hide: [6.0, -14.0], peek: [4.5, -14.85] },
+  { hide: [6.0, -14.0], peek: [7.5, -14.85] },
+  { hide: [6.0, -16.0], peek: [4.5, -15.15] },
+  { hide: [6.0, -16.0], peek: [7.5, -15.15] },
+  // steel pillar (−6, −15) — mind the left back wall north of it
+  { hide: [-6.0, -14.0], peek: [-4.5, -14.85] },
+  { hide: [-6.0, -14.0], peek: [-7.4, -13.85] },
+  { hide: [-6.0, -16.0], peek: [-4.5, -15.15] },
+  { hide: [-6.0, -16.0], peek: [-7.45, -16.2] },
+  // steel pillar (−17, 7)
+  { hide: [-17.0, 8.0], peek: [-15.6, 8.15] },
+  { hide: [-17.0, 6.0], peek: [-15.6, 5.85] },
+  // steel pillar (4, 16.5) near spawn
+  { hide: [4.0, 15.5], peek: [2.55, 15.65] },
+  { hide: [5.1, 16.5], peek: [5.3, 15.2] },
+  { hide: [4.0, 17.5], peek: [2.55, 17.4] },
+  // corridor walls — outer faces near both mouths
+  { hide: [-3.0, -5.4], peek: [-0.75, -3.4] },
+  { hide: [3.4, -5.4], peek: [0.75, -3.4] },
+  { hide: [-3.0, -12.6], peek: [-0.75, -14.85] },
+  { hide: [3.4, -12.6], peek: [0.75, -14.85] },
+  // right back wall (x 11.7..12.3, z −21..−11)
+  { hide: [10.85, -12.0], peek: [12.95, -10.2] },
+  { hide: [13.15, -12.0], peek: [11.05, -10.2] },
+  { hide: [10.85, -19.2], peek: [12.0, -21.95] },
+];
+
+const ARENA_BOUNDS = { minX: -24, maxX: 24, minZ: -24, maxZ: 24 };
 
 /* --------------------------------------------------------------------------
    Procedural test-range textures
@@ -191,15 +264,21 @@ function makeSkyTexture(): THREE.CanvasTexture {
 
 export function createTestRangeMission(): MissionDef {
   let dummy: TrainingDummy | null = null;
+  let squad: EnemySquad | null = null;
 
   return {
     id: 'testRange',
-    hudTag: { kicker: 'Operation 01', title: 'Training Grounds', sub: 'Test range · no hostiles' },
+    hudTag: { kicker: 'Operation 01', title: 'Training Grounds', sub: 'Test range · live hostiles' },
     veil: {
       ready: {
         title: 'Test Range',
-        text: 'Click to capture the mouse and take control of the yard. Nothing here shoots back — yet.',
+        text: 'Click to capture the mouse and take control of the yard. Four hostiles patrol the range — crouch out of their sight to get behind them.',
         action: 'Capture mouse',
+      },
+      kia: {
+        title: 'Killed in Action',
+        text: 'The range is live and they shoot back. Redeploy to reset the hostiles and try again.',
+        action: 'Redeploy',
       },
     },
     pickups: [
@@ -360,22 +439,42 @@ export function createTestRangeMission(): MissionDef {
       dummy = new TrainingDummy(scene, colliders, models.dummy, textures, 1.2, 6.4);
       ctx.addDamageable(dummy);
 
+      /* --- hostiles -------------------------------------------------------- */
+      squad = new EnemySquad(scene, ctx.soldier, models, ctx.audio, colliders, textures, {
+        spawns: ENEMY_SPAWNS,
+        covers: COVERS,
+        bounds: ARENA_BOUNDS,
+      });
+      for (const enemy of squad.enemies) ctx.addDamageable(enemy);
+
       return { spawn: new THREE.Vector3(0, 0, 17), yaw: 0 };
     },
 
-    update(dt: number): void {
+    update(dt: number, ctx: MissionUpdateContext): void {
       dummy?.update(dt);
+      squad?.update(dt, ctx);
+    },
+
+    reset(): void {
+      squad?.reset();
     },
 
     debug(): Record<string, unknown> {
-      if (!dummy) return {};
       return {
-        dummy: { hp: dummy.hp, maxHp: dummy.maxHp, alive: dummy.alive, x: dummy.position.x, z: dummy.position.z },
+        dummy: dummy
+          ? { hp: dummy.hp, maxHp: dummy.maxHp, alive: dummy.alive, x: dummy.position.x, z: dummy.position.z }
+          : null,
+        enemies: squad ? squad.debug() : [],
       };
+    },
+
+    debugApi: {
+      damageEnemy: (id: string | number, amount: number) => squad?.damageEnemy(id, amount) ?? false,
     },
 
     dispose(): void {
       dummy = null;
+      squad = null;
     },
   };
 }

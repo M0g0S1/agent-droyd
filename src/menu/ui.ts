@@ -79,7 +79,7 @@ const OPERATIONS: Operation[] = [
     status: 'Ready',
     standby: true,
     launchable: true,
-    note: 'Training grounds are open. Test range only — no hostiles.',
+    note: 'Training grounds are open. Test range only — live hostiles on the range.',
   },
   {
     code: '02',
@@ -246,8 +246,8 @@ export function initUi(opts: UiOptions): void {
       <div class="credits-foot">
         Score — “The Weight of Air – Katabasis I” by Scott Buckley (scottbuckley.com.au), CC BY 4.0<br />
         Sound effects — Kenney RPG, Impact &amp; Interface Sounds, CC0 · OpenGameArt Gunshot Sounds (Tabasco) &amp; Gun Reload Sounds (SpringySpringo), CC0<br />
-        3D models — Quaternius (Assault Rifle, Torch), Pichuliru (Kabar, Ammo Can), CC0 · Falibu (Target Dummy), CC BY 3.0 — via Poly Pizza<br />
-        Build v0.8.2 — main menu + Operation 01 test range
+        3D models — Quaternius (SWAT, Assault Rifle, Torch), Pichuliru (Kabar, Ammo Can), CC0 · Falibu (Target Dummy), CC BY 3.0 — via Poly Pizza<br />
+        Build v0.9.0 — main menu + Operation 01 test range
       </div>
     `;
   }

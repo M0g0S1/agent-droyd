@@ -22,7 +22,7 @@ import {
   type ItemId,
   type PickupId,
 } from './items';
-import { disposeInstance, type GameModels } from './models';
+import { disposeInstance, type GameModels, type SoldierAssets } from './models';
 import { Player, PLAYER, type Collider, type MoveInput } from './movement';
 import { Viewmodel } from './viewmodel';
 
@@ -35,6 +35,8 @@ export interface MissionOptions {
   canvas: HTMLCanvasElement;
   audio: MenuAudio;
   models: GameModels;
+  /** Rigged soldier template + animation clips for enemy missions. */
+  soldier: SoldierAssets;
   onExit: () => void;
   motionEnabled?: boolean;
 }
@@ -47,6 +49,27 @@ export interface MissionHandle {
 
 export type HitZone = 'head' | 'body';
 
+/** Noise cues enemies can hear: rifle fire, footsteps, knife work, falling bodies, thrown items. */
+export type NoiseKind = 'gunshot' | 'footstep' | 'knife' | 'impact' | 'enemyGunshot';
+
+export interface NoiseEvent {
+  x: number;
+  y: number;
+  z: number;
+  /** Audible radius in metres. */
+  radius: number;
+  kind: NoiseKind;
+}
+
+/** Context handed to Damageable.applyHit so targets know how they were hit. */
+export interface AttackInfo {
+  source: 'bullet' | 'knife';
+  /** Player was crouched (stealthing) at the moment of the hit. */
+  stealth: boolean;
+  /** Attacker feet position (player). */
+  from: THREE.Vector3;
+}
+
 /**
  * Anything bullets and the knife can hurt (training dummy, enemies).
  * Every mesh in `targets` joins the hit raycasts and must carry
@@ -54,7 +77,12 @@ export type HitZone = 'head' | 'body';
  */
 export interface Damageable {
   targets: THREE.Object3D[];
-  applyHit(damage: number, zone: HitZone, point: THREE.Vector3): { killed: boolean };
+  applyHit(
+    damage: number,
+    zone: HitZone,
+    point: THREE.Vector3,
+    info?: AttackInfo,
+  ): { killed: boolean; ignored?: boolean };
 }
 
 export interface VeilCopy {
@@ -90,6 +118,7 @@ export interface MissionContext {
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
   models: GameModels;
+  soldier: SoldierAssets;
   audio: MenuAudio;
   /** Textures created by the mission — push here so the shell disposes them on exit. */
   textures: THREE.Texture[];
@@ -108,21 +137,34 @@ export interface MissionSpawn {
   yaw?: number;
 }
 
+/** MissionContext plus live combat state for per-frame mission updates. */
+export interface MissionUpdateContext extends MissionContext {
+  player: Player;
+  /** Noises raised this frame (player weapons / steps; enemies may append their own gunfire). Cleared each frame. */
+  noises: NoiseEvent[];
+  /** Damage the player from a world source (enemy fire): flashes the hit vignette and plays the hurt cue. */
+  damagePlayer(amount: number): void;
+}
+
 export interface MissionDef {
   /** Stable id, e.g. 'testRange'. */
   id: string;
   /** HUD top-left tag (slides off-screen left after 5 s). */
   hudTag?: { kicker: string; title: string; sub: string };
-  /** Pause veil copy overrides. */
-  veil?: { ready?: Partial<VeilCopy>; paused?: Partial<VeilCopy> };
+  /** Pause / KIA veil copy overrides. */
+  veil?: { ready?: Partial<VeilCopy>; paused?: Partial<VeilCopy>; kia?: Partial<VeilCopy> };
   /** Build the world: environment, geometry, colliders, targets. Called once per launch. */
   build(ctx: MissionContext): MissionSpawn;
   /** Starting pickups in the world. */
   pickups?: PickupSpawn[];
   /** Per-frame gameplay while the player has control (enemies, scripts, dummy, …). */
-  update?(dt: number, ctx: MissionContext): void;
+  update?(dt: number, ctx: MissionUpdateContext): void;
+  /** Player redeployed after being killed: reset waves, targets, scripts. */
+  reset?(): void;
   /** Extra read-only fields merged into window.__droydMission.getState(). */
   debug?(): Record<string, unknown>;
+  /** Extra test helpers merged into window.__droydMission (e.g. damageEnemy). */
+  debugApi?: Record<string, (...args: never[]) => unknown>;
   /** Release mission-owned resources that are neither scene objects nor ctx.textures. */
   dispose?(): void;
 }
@@ -131,7 +173,7 @@ export interface MissionDef {
    Shell
    -------------------------------------------------------------------------- */
 
-const DEFAULT_VEIL: { ready: VeilCopy; paused: VeilCopy } = {
+const DEFAULT_VEIL: { ready: VeilCopy; paused: VeilCopy; kia: VeilCopy } = {
   ready: {
     title: 'Mission',
     text: 'Click to capture the mouse and take control.',
@@ -141,6 +183,11 @@ const DEFAULT_VEIL: { ready: VeilCopy; paused: VeilCopy } = {
     title: 'Paused',
     text: 'Cursor released. Resume when ready, or abort back to the main menu.',
     action: 'Resume',
+  },
+  kia: {
+    title: 'Killed in Action',
+    text: 'You went down. Redeploy to reset the range and try again.',
+    action: 'Redeploy',
   },
 };
 
@@ -230,6 +277,7 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
     camera,
     renderer,
     models,
+    soldier: opts.soldier,
     audio,
     textures,
     colliders,
@@ -281,6 +329,7 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
   const ammoState = document.getElementById('g-ammo-state') as HTMLElement;
   const promptEl = document.getElementById('g-prompt') as HTMLElement;
   const hitmarkerEl = document.getElementById('g-hitmarker') as HTMLElement;
+  const damageEl = document.getElementById('g-damage') as HTMLElement | null;
   const slotEls = Array.from(document.querySelectorAll<HTMLElement>('#g-slots .g-slot'));
   ui.hidden = false;
   if (def.hudTag) {
@@ -295,16 +344,27 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
   hudTitle.classList.remove('is-out');
   const titleTimer = window.setTimeout(() => hudTitle.classList.add('is-out'), 5000);
 
-  const veilCopy: { ready: VeilCopy; paused: VeilCopy } = {
+  const veilCopy: { ready: VeilCopy; paused: VeilCopy; kia: VeilCopy } = {
     ready: { ...DEFAULT_VEIL.ready, ...def.veil?.ready },
     paused: { ...DEFAULT_VEIL.paused, ...def.veil?.paused },
+    kia: { ...DEFAULT_VEIL.kia, ...def.veil?.kia },
   };
 
   let locked = false;
   let everLocked = false;
   let skipMouse = false;
+  /** Player health hit zero: pointer released, KIA veil shown until redeploy. */
+  let down = false;
+  /** 0..1 red hit vignette pulse after enemy fire connects. */
+  let hurtFlash = 0;
+  /** Noises raised this frame (weapons, steps, enemies) — enemies read them in def.update. */
+  const noises: NoiseEvent[] = [];
 
-  function showVeil(kind: 'ready' | 'paused'): void {
+  function veilKind(): 'ready' | 'paused' | 'kia' {
+    return down ? 'kia' : everLocked ? 'paused' : 'ready';
+  }
+
+  function showVeil(kind: 'ready' | 'paused' | 'kia'): void {
     const copy = veilCopy[kind];
     veilTitle.textContent = copy.title;
     veilText.textContent = copy.text;
@@ -316,17 +376,26 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
     veil.classList.add('is-hidden');
   }
 
+  function redeploy(): void {
+    down = false;
+    hurtFlash = 0;
+    noises.length = 0;
+    player.respawn();
+    def.reset?.();
+  }
+
   function requestLock(): void {
     if (destroyed || document.pointerLockElement === canvas) return;
+    if (down) redeploy();
     try {
       const maybe = canvas.requestPointerLock() as unknown;
       if (maybe && typeof (maybe as Promise<void>).catch === 'function') {
         (maybe as Promise<void>).catch(() => {
-          if (!destroyed) showVeil(everLocked ? 'paused' : 'ready');
+          if (!destroyed) showVeil(veilKind());
         });
       }
     } catch {
-      showVeil(everLocked ? 'paused' : 'ready');
+      showVeil(veilKind());
     }
   }
 
@@ -347,14 +416,29 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
       skipMouse = true; // Chromium can report one huge movement delta right after locking
       hideVeil();
     } else {
-      showVeil(everLocked ? 'paused' : 'ready');
+      showVeil(veilKind());
     }
   }
 
   function onLockError(): void {
     if (destroyed) return;
-    showVeil(everLocked ? 'paused' : 'ready');
+    showVeil(veilKind());
   }
+
+  /** Enemy fire (or other world damage) hitting the player: health, vignette pulse, hurt cue. */
+  function applyPlayerDamage(amount: number): void {
+    if (destroyed || down || amount <= 0 || player.health <= 0) return;
+    player.damage(amount);
+    hurtFlash = 1;
+    audio.hurt();
+  }
+
+  const updateCtx: MissionUpdateContext = {
+    ...ctx,
+    player,
+    noises,
+    damagePlayer: applyPlayerDamage,
+  };
 
   /* --- input --------------------------------------------------------------- */
   const keys = new Set<string>();
@@ -614,6 +698,7 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
               p.pos.y = gy;
               if (!p.bounced) audio.drop();
               p.bounced = true;
+              if (simulate) noises.push({ x: p.pos.x, y: p.pos.y, z: p.pos.z, radius: 5, kind: 'impact' });
             }
           }
         }
@@ -675,6 +760,7 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
     gunState.cooldown = 60 / GUN.rpm;
     audio.rifle();
     viewmodel.fire();
+    noises.push({ x: player.position.x, y: player.position.y, z: player.position.z, radius: 38, kind: 'gunshot' });
     const aim = player.aim;
     const speed = Math.hypot(player.velocity.x, player.velocity.z);
     const spread =
@@ -696,9 +782,15 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
     if (target) {
       const zone = (hit.object.userData.hitZone ?? 'body') as HitZone;
       const dmg = Math.round(GUN.damage * (zone === 'head' ? GUN.headMul : 1) + (Math.random() * 4 - 2));
-      const res = target.applyHit(dmg, zone, hit.point);
-      audio.hit();
-      flashHitmarker(res.killed);
+      const res = target.applyHit(dmg, zone, hit.point, {
+        source: 'bullet',
+        stealth: player.crouching,
+        from: new THREE.Vector3(player.position.x, player.position.y, player.position.z),
+      });
+      if (!res.ignored) {
+        audio.hit();
+        flashHitmarker(res.killed);
+      }
     } else {
       spawnBulletMark(hit.point, hit.object, hit.face ? hit.face.normal : null);
       audio.impact(hit.object.userData.surface === 'wood' ? 'wood' : 'metal');
@@ -714,9 +806,16 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
     if (!hit) return;
     const target = hit.object.userData.damageable as Damageable;
     const zone = (hit.object.userData.hitZone ?? 'body') as HitZone;
-    const res = target.applyHit(KNIFE.damage, zone, hit.point);
-    audio.knifeHit();
-    flashHitmarker(res.killed);
+    noises.push({ x: player.position.x, y: player.position.y, z: player.position.z, radius: 6, kind: 'knife' });
+    const res = target.applyHit(KNIFE.damage, zone, hit.point, {
+      source: 'knife',
+      stealth: player.crouching,
+      from: new THREE.Vector3(player.position.x, player.position.y, player.position.z),
+    });
+    if (!res.ignored) {
+      audio.knifeHit();
+      flashHitmarker(res.killed);
+    }
   }
 
   function firePress(): void {
@@ -847,6 +946,16 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
 
   /* --- loop ---------------------------------------------------------------- */
   let last = 0;
+  let lastHurtOpacity = -1;
+
+  function triggerDown(): void {
+    down = true;
+    hurtFlash = 1;
+    fireHeld = false;
+    aimHeld = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    else showVeil('kia');
+  }
 
   function frame(now: number): void {
     if (destroyed) return;
@@ -854,6 +963,7 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
     last = now;
 
     if (locked) {
+      noises.length = 0;
       if (interactQueued) {
         interactQueued = false;
         onInteract();
@@ -883,14 +993,37 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
       leanLeftQueued = false;
       leanRightQueued = false;
       for (const ev of player.events) {
-        if (ev.type === 'step') audio.step(ev.kind);
-        else if (ev.type === 'jump') audio.jump();
-        else audio.land(ev.impact);
+        if (ev.type === 'step') {
+          audio.step(ev.kind);
+          const radius = ev.kind === 'sprint' ? 11 : ev.kind === 'walk' ? 5.5 : 0.85;
+          noises.push({ x: player.position.x, y: player.position.y, z: player.position.z, radius, kind: 'footstep' });
+        } else if (ev.type === 'jump') {
+          audio.jump();
+          noises.push({ x: player.position.x, y: player.position.y, z: player.position.z, radius: 3, kind: 'footstep' });
+        } else {
+          audio.land(ev.impact);
+          noises.push({
+            x: player.position.x,
+            y: player.position.y,
+            z: player.position.z,
+            radius: Math.min(11, 4 + ev.impact * 0.6),
+            kind: 'footstep',
+          });
+        }
       }
       player.events.length = 0;
-      def.update?.(dt, ctx);
+      def.update?.(dt, updateCtx);
+      if (player.health <= 0 && !down) triggerDown();
+      if (hurtFlash > 0) hurtFlash = Math.max(0, hurtFlash - dt * 1.35);
     } else {
       updateActiveItem();
+    }
+    if (damageEl) {
+      const op = hurtFlash > 0 ? +Math.min(1, 0.25 + hurtFlash * 0.75).toFixed(2) : 0;
+      if (op !== lastHurtOpacity) {
+        lastHurtOpacity = op;
+        damageEl.style.opacity = String(op);
+      }
     }
     updatePickups(dt, locked);
     updateTorch(dt);
@@ -908,12 +1041,15 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
 
   renderer.setAnimationLoop(frame);
 
-  // read-only diagnostics for automated tests (def.debug() adds mission fields)
-  (window as unknown as Record<string, unknown>).__droydMission = {
+  // read-only diagnostics for automated tests (def.debug() adds mission fields,
+  // def.debugApi() adds test helpers)
+  const debugApi: Record<string, unknown> = {
     getState: () => ({
       ...player.debugState(),
       locked,
       everLocked,
+      down,
+      hurt: +hurtFlash.toFixed(2),
       veilHidden: veil.classList.contains('is-hidden'),
       camera: {
         x: camera.position.x,
@@ -943,8 +1079,19 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
       prompt: promptEl.textContent ?? '',
       ...(def.debug?.() ?? {}),
     }),
-    damagePlayer: (n: number) => player.damage(n),
+    damagePlayer: (n: number) => applyPlayerDamage(n),
+    healPlayer: (n: number) => {
+      player.health = Math.min(PLAYER.maxHealth, player.health + Math.max(0, n));
+    },
+    teleportPlayer: (x: number, z: number, yaw?: number, pitch?: number) => {
+      player.position.set(x, 0, z);
+      player.velocity.set(0, 0, 0);
+      if (typeof yaw === 'number') player.yaw = yaw;
+      if (typeof pitch === 'number') player.pitch = pitch;
+    },
   };
+  for (const [name, fn] of Object.entries(def.debugApi ?? {})) debugApi[name] = fn;
+  (window as unknown as Record<string, unknown>).__droydMission = debugApi;
 
   return {
     requestStart(): void {
@@ -984,6 +1131,10 @@ export function createMission(opts: MissionOptions, def: MissionDef): MissionHan
       ammoEl.classList.remove('is-on');
       healthFill.style.width = '100%';
       healthFill.classList.remove('is-low');
+      if (damageEl) {
+        damageEl.style.opacity = '0';
+        lastHurtOpacity = -1;
+      }
       ui.hidden = true;
       veil.classList.remove('is-hidden');
       keys.clear();

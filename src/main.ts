@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import './styles.css';
 import { createMission, type MissionHandle } from './game/mission';
 import { createTestRangeMission } from './game/missions/testRange';
-import { loadGameModels } from './game/models';
+import { loadGameModels, loadSoldierAssets } from './game/models';
 import { MenuAudio } from './menu/audio';
 import { createMenuScene, loadDroydSprite, type MenuSceneApi } from './menu/scene';
 import { applyCssSettings, initUi, loadSettings, saveSettings, type UiSettings } from './menu/ui';
@@ -31,8 +31,9 @@ async function boot(): Promise<void> {
     console.warn('Droyd sprite preload failed — scene will retry.', err);
     return null;
   });
-  // Game props (weapons, knife, flashlight, dummy, ammo box) load in parallel too.
+  // Game props (weapons, knife, flashlight, dummy, ammo box) and the rigged soldier load in parallel too.
   const gameModelsPromise = loadGameModels();
+  const soldierPromise = loadSoldierAssets();
 
   // Sky and logo type use Ultra / Barlow Condensed — wait for webfonts (capped).
   try {
@@ -42,7 +43,7 @@ async function boot(): Promise<void> {
   }
 
   // Hold the boot card until the sprite and the 3D props are ready — no empty crest flash.
-  const [spriteImg, gameModels] = await Promise.all([droydSprite, gameModelsPromise]);
+  const [spriteImg, gameModels, soldierAssets] = await Promise.all([droydSprite, gameModelsPromise, soldierPromise]);
 
   let renderer: THREE.WebGLRenderer | null = null;
   let menuScene: MenuSceneApi | null = null;
@@ -71,6 +72,7 @@ async function boot(): Promise<void> {
         canvas,
         audio,
         models: gameModels,
+        soldier: soldierAssets,
         motionEnabled: settings.motion,
         onExit: exitMission,
       },

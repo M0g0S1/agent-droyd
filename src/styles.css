@@ -1125,6 +1125,18 @@ kbd {
   background: radial-gradient(120% 100% at 50% 45%, transparent 55%, rgba(5, 5, 4, 0.42) 100%);
 }
 
+/* red hit vignette — opacity driven by the mission shell when enemy fire connects */
+.g-damage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(105% 90% at 50% 50%, transparent 46%, rgba(138, 14, 8, 0.62) 100%),
+    linear-gradient(0deg, rgba(120, 10, 6, 0.28), transparent 26%, transparent 74%, rgba(120, 10, 6, 0.28));
+  will-change: opacity;
+}
+
 /* crosshair — four ticks and a dot, no glow */
 .g-crosshair {
   position: absolute;
