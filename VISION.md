@@ -85,7 +85,7 @@ Deep in the bunker under the Kremlin. Multi-phase Robot Stalin boss fight — re
 - **SFX** — Kenney packs (CC0): menu hover/select/back/deny; mission concrete footsteps (5 variants), jump, land. All gated by SOUND toggle.
 - **Mission look** — grounded, sun-bleached concrete, PCF shadows, FogExp2, film weave disabled in mission.
 
-## Production state — v0.8.1 (current)
+## Production state — v0.8.2 (current)
 
 Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M0g0S1/agent-droyd`, `main` auto-deploys):
 
@@ -113,6 +113,13 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - **Knife slash animation rebuilt** in `src/game/viewmodel.ts`: replaced the single sin-envelope twist with a 5-key pose track sampled as offsets from the okc3s rest pose: rest → windup (p 0.10, snapped upright/back right, wrist rolled flat) → strike (p 0.262, horizontal cut through screen centre — matches the 0.11 s hit resolve) → follow-through (p 0.46, carried down-left) → eased return to rest (p 1.0). Easing: easeOutCubic windup, easeInQuad into the hit, easeOutQuad follow-through, easeInOutCubic recovery. `KNIFE` timings unchanged (0.42 s swing, 0.52 s cooldown, 0.11 s hit delay).
 - `viewmodel.debugState()` now also reports `swing`.
 
+### v0.8.2 — mission shell / content split
+- **`src/game/mission.ts`** is now the generic mission shell (was one 1,194-line `mission1.ts`): scene/camera/renderer state, pointer lock + pause veil, Player, Inventory, M4A1 / OKC-3S / flashlight logic, Viewmodel, torch, pickup physics, bullet marks, HUD, damageable registry, frame loop, `window.__droydMission` debug hook and disposal. Knows nothing about the test range.
+- **`src/game/missions/testRange.ts`** is the Operation 01 content: `MissionDef` with environment (sky/fog/sun/exposure), procedural textures, arena geometry + colliders, dummy, starting pickups, spawn (0, 0, 17), HUD tag text, ready-veil copy, plus `update` / `debug` / `dispose` hooks.
+- **`MissionDef`** = `{ id, hudTag?, veil?, build(ctx) → { spawn, yaw? }, pickups?, update?(dt, ctx), debug?(), dispose?() }`; `createMission(opts, def)` runs it. `MissionContext` exposes scene, camera, renderer, models, audio, `textures`, `colliders`, `shootables`, `addDamageable()`, `spawnPickup()`.
+- **`Damageable`** contract (`targets[]` + `applyHit(damage, zone, point)`, meshes tagged `userData.hitZone`): TrainingDummy implements it; bullets and the knife hit any registered damageable, walls still take bullet marks. Mission-specific debug fields (e.g. `dummy`) are merged via `def.debug()`.
+- `mission1.ts` deleted; `main.ts` calls `createMission({...}, createTestRangeMission())`. Behaviour of the test range is unchanged (stage-2 regression + screenshots pass).
+
 ### Next up (not yet started)
 - Enemies as 2D sprite billboards (health, hit reactions, AI) using the dummy/health plumbing.
 - M1 WAKE UP, DROYD: lab-table wake, Bill + Trump brief, tutorial beats → unlocks hub.
@@ -123,7 +130,8 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 
 - **Project path:** `/Users/jaxon/Documents/Projects/Games/Agent Droyd` (space in path — pass `workdir` explicitly).
 - **Stack:** three.js 0.188 + Vite + TypeScript (`strict`, `noUnusedLocals`, `noUnusedParameters`). `npm run build` = `tsc --noEmit && vite build`. Push to `main` deploys Pages via `.github/workflows/deploy.yml`.
-- **Renderer:** one shared `THREE.WebGLRenderer` on `#scene`; `createMenuScene(renderer, sprite)` and `createMissionOne({ renderer, canvas, audio, models, onExit, motionEnabled })` swap scenes in place. Menu `dispose()` never disposes the renderer.
+- **Renderer:** one shared `THREE.WebGLRenderer` on `#scene`; `createMenuScene(renderer, sprite)` and `createMission(opts, def)` (shell in `src/game/mission.ts`, content in `src/game/missions/*.ts`) swap scenes in place. Menu and mission `dispose()` never dispose the renderer.
+- **Mission shell:** `MissionDef.build(ctx)` fills `ctx.colliders` / `ctx.shootables` / `ctx.textures`, may register `Damageable` targets and spawn pickups, and returns the spawn; `def.update(dt, ctx)` runs each frame while the player has control; `def.debug()` adds fields to the debug hook; `def.dispose()` releases mission-owned state.
 - **Models:** `loadGameModels()` runs at boot alongside the sprite preload; normalized templates live for the app lifetime; per-instance materials are cloned, geometries shared (`geometry.userData.shared` skipped by mission/pickup disposal).
 - **Audio:** single `MenuAudio` class (`src/menu/audio.ts`) plays menu + mission cues from decoded buffers, plus the looping HTML audio score; `setInMission(on)` fades/pauses/restores it. New SFX: 48 kHz stereo 160 kbps MP3.
 - **Sprite preload:** Droyd sprite fetched + `img.decode()`d behind the boot card; `<link rel="preload">` in `index.html`.
@@ -140,4 +148,5 @@ Built and live at `https://m0g0s1.github.io/agent-droyd/` (GitHub Pages, repo `M
 - v0.7.0 — health bar (regen) + 3-slot item/inventory system, F pickup/throw priority, physics throws, M4A1 (fire/ADS/reload), OKC-3S knife (slash), flashlight (beam/toggle), training dummy + damage numbers/hitmarker/health bar. New weapon SFX (OpenGameArt CC0 + Kenney layers).
 - v0.8.0 — replaced procedural item + dummy meshes with sourced Poly Pizza GLBs (CC0 + one CC BY 3.0 dummy), flashlight moved to right hand, control hints removed from HUD prompt while holding items, 4 ammo boxes (+60 reserve, cap 120) added around the range.
 - v0.8.1 — knife slash rebuilt as a keyframed windup → strike → follow-through → recover arc timed so the blade crosses screen centre at the hit moment.
+- v0.8.2 — split the monolithic mission1.ts into a generic mission shell (`mission.ts`, `createMission(opts, def)`, `Damageable` contract, `MissionContext`) and per-mission content (`missions/testRange.ts`); test range behaviour unchanged.
 - Campaign decisions locked in chat: 5 missions with an ending; M4 = Red Wave port city / Kirk's broadcast & CONVINCED meter; M4 ends on Stalin's broadcast; Kirk revived at hub after M3; Myron = literacy enforcement; M5 = Robot Stalin multi-phase boss under the Kremlin.

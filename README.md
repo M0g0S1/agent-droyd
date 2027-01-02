@@ -1,6 +1,6 @@
 # AGENT DROYD
 
-A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.8.1).
+A satirical browser FPS. Current build: **main menu + Operation 01 test range** (v0.8.2).
 
 **Live:** https://m0g0s1.github.io/agent-droyd/ — hosted free on GitHub Pages (`main` auto-deploys via `.github/workflows/deploy.yml`).
 
@@ -64,7 +64,9 @@ src/
     items.ts         item defs + inventory logic + model-backed item meshes (M4A1, OKC-3S, flashlight, ammo)
     viewmodel.ts     first-person viewmodels: equip, ADS, recoil, muzzle flash, reload, keyframed knife slash
     dummy.ts         training dummy: bullseye target model, zones, HP, damage numbers, health bar, respawn
-    mission1.ts      Operation 01 test range: arena, dummy, pickups, ammo boxes, weapons, HUD, pointer lock
+    mission.ts       shared mission shell: player, inventory, weapons, viewmodel, pickups, HUD, lock, loop
+    missions/
+      testRange.ts   Operation 01 content: arena + colliders, environment, dummy, pickups, spawn, HUD tag
 public/models/
   m4a1.glb  okc3s.glb  flashlight.glb  dummy.glb  ammo.glb     sourced CC0 / CC BY 3.0 props
   CREDITS.md                                                  model sources + licenses

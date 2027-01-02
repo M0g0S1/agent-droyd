@@ -4,7 +4,8 @@
 
 import * as THREE from 'three';
 import './styles.css';
-import { createMissionOne, type MissionHandle } from './game/mission1';
+import { createMission, type MissionHandle } from './game/mission';
+import { createTestRangeMission } from './game/missions/testRange';
 import { loadGameModels } from './game/models';
 import { MenuAudio } from './menu/audio';
 import { createMenuScene, loadDroydSprite, type MenuSceneApi } from './menu/scene';
@@ -64,14 +65,17 @@ async function boot(): Promise<void> {
     }
     app.classList.add('is-mission');
     audio.setInMission(true);
-    mission = createMissionOne({
-      renderer,
-      canvas,
-      audio,
-      models: gameModels,
-      motionEnabled: settings.motion,
-      onExit: exitMission,
-    });
+    mission = createMission(
+      {
+        renderer,
+        canvas,
+        audio,
+        models: gameModels,
+        motionEnabled: settings.motion,
+        onExit: exitMission,
+      },
+      createTestRangeMission(),
+    );
     // We are inside the launch gesture — ask for pointer lock now.
     mission.requestStart();
   }

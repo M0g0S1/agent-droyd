@@ -1,10 +1,13 @@
 // language: TypeScript, file: src/game/dummy.ts
 // Training dummy for the test range: sourced target-dummy model (bullseye torso +
 // head on a stand, Falibu CC BY 3.0 via Poly Pizza), hit flash, floating damage
-// numbers, in-world health bar, knockdown and auto-respawn. Zones are assigned
-// from each mesh's local height (head target sits above 1.66 m).
+// numbers, in-world health bar, knockdown and auto-respawn. Implements the
+// shell's Damageable contract: each mesh is tagged userData.hitZone 'head' /
+// 'body' from its height (head target sits above 1.66 m); register with
+// ctx.addDamageable(dummy) so bullets and the knife can resolve hits on it.
 
 import * as THREE from 'three';
+import type { Damageable, HitZone } from './mission';
 import { instantiateModel } from './models';
 import type { Collider } from './movement';
 
@@ -32,7 +35,7 @@ interface DamageNumber {
   vy: number;
 }
 
-export class TrainingDummy {
+export class TrainingDummy implements Damageable {
   readonly group = new THREE.Group();
   readonly position = new THREE.Vector3();
   readonly targets: THREE.Mesh[] = [];
@@ -71,8 +74,7 @@ export class TrainingDummy {
       mesh.receiveShadow = true;
       box.setFromObject(mesh).getCenter(center);
       const zone: DummyZone = center.y > HEAD_ZONE_Y ? 'head' : 'body';
-      mesh.userData.dummyZone = zone;
-      mesh.userData.dummy = this;
+      mesh.userData.hitZone = zone;
       this.targets.push(mesh);
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
@@ -119,6 +121,11 @@ export class TrainingDummy {
       this.group.add(sprite);
       this.pool.push({ sprite, mat, tex, cv, ctx, life: 0, active: false, vy: 0.9 });
     }
+  }
+
+  /** Damageable contract used by the mission shell. */
+  applyHit(damage: number, zone: HitZone, point?: THREE.Vector3): { killed: boolean } {
+    return { killed: this.hit(damage, zone, point).killed };
   }
 
   /** Apply a hit; damage is raw points before any zone multiplier the caller applied. */
